@@ -43,6 +43,14 @@ cdut-professional-master-thesis-format/assets/cdut-professional-master-20230905.
 
 ## 验证
 
+安装 Python 依赖：
+
+```powershell
+pip install -r requirements.txt
+```
+
+运行测试：
+
 ```powershell
 python -m unittest discover -s cdut-professional-master-thesis-format/tests -p "test_*.py"
 python -m unittest discover -s cdut-thesis-audit-agent/tests -p "test_*.py"
