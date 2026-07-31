@@ -1,0 +1,161 @@
+{
+  "skill_version": "0.4.0",
+  "template": {
+    "school": "成都理工大学",
+    "degree_type": "专业学位硕士",
+    "version": "2023-09-05"
+  },
+  "tolerance": {
+    "page_cm": 0.06,
+    "paragraph_pt": 0.75,
+    "line_multiple": 0.06
+  },
+  "document": {
+    "page_width_cm": 21.0,
+    "page_height_cm": 29.7,
+    "normal_margins_cm": {
+      "top": 2.54,
+      "bottom": 2.54,
+      "left": 3.17,
+      "right": 3.17
+    },
+    "cover_margins_cm": {
+      "top": 2.4,
+      "bottom": 2.4,
+      "left": 3.17,
+      "right": 3.17
+    },
+    "header_distance_cm": 1.5,
+    "footer_distance_cm": 1.75,
+    "different_odd_even_headers": true
+  },
+  "semantic_rules": {
+    "abstract_zh_heading": {
+      "fonts": {"east_asia": "宋体", "latin": "Times New Roman"},
+      "size_pt": 15,
+      "bold": true,
+      "alignment": "center",
+      "space_before_pt": 18,
+      "space_after_pt": 18,
+      "line_spacing": 1.0
+    },
+    "abstract_en_heading": {
+      "fonts": {"east_asia": null, "latin": "Times New Roman"},
+      "size_pt": 15,
+      "bold": true,
+      "alignment": "center",
+      "space_before_pt": 18,
+      "space_after_pt": 18,
+      "line_spacing": 1.0
+    },
+    "toc_heading": {
+      "fonts": {"east_asia": "黑体", "latin": "Times New Roman"},
+      "size_pt": 18,
+      "bold": true,
+      "alignment": "center",
+      "space_before_pt": 24,
+      "space_after_pt": 18,
+      "line_spacing": 1.0
+    },
+    "heading1": {
+      "fonts": {"east_asia": "黑体", "latin": "Times New Roman"},
+      "size_pt": 18,
+      "bold": true,
+      "alignment": "center",
+      "space_before_pt": 12,
+      "space_after_pt": 3,
+      "line_spacing": 1.0
+    },
+    "heading2": {
+      "fonts": {"east_asia": "黑体", "latin": "Times New Roman"},
+      "size_pt": 15,
+      "bold": true,
+      "alignment": "justify",
+      "space_before_pt": 18,
+      "space_after_pt": 12,
+      "line_spacing": 1.5
+    },
+    "heading3": {
+      "fonts": {"east_asia": "黑体", "latin": "Times New Roman"},
+      "size_pt": 14,
+      "bold": false,
+      "alignment": "justify",
+      "space_before_pt": 12,
+      "space_after_pt": 9,
+      "line_spacing": 1.25
+    },
+    "heading4": {
+      "fonts": {"east_asia": "楷体", "latin": "Times New Roman"},
+      "size_pt": 12,
+      "bold": true,
+      "alignment": "justify",
+      "space_before_pt": 12,
+      "space_after_pt": 6,
+      "line_spacing": 1.25
+    },
+    "body": {
+      "fonts": {"east_asia": "宋体", "latin": "Times New Roman"},
+      "size_pt": 12,
+      "bold": false,
+      "alignment": "justify",
+      "first_line_pt": 24,
+      "space_before_pt": 0,
+      "space_after_pt": 0,
+      "line_spacing": 1.25
+    },
+    "caption": {
+      "fonts": {"east_asia": "黑体", "latin": "Times New Roman"},
+      "size_pt": 10.5,
+      "bold": false,
+      "alignment": "center",
+      "space_before_pt": 3,
+      "space_after_pt": 3,
+      "line_spacing": 1.0
+    },
+    "continuation_label": {
+      "fonts": {"east_asia": "黑体", "latin": "Times New Roman"},
+      "size_pt": 10.5,
+      "bold": false,
+      "space_before_pt": 3,
+      "space_after_pt": 3
+    },
+    "reference_entry": {
+      "fonts": {"east_asia": "宋体", "latin": "Times New Roman"},
+      "size_pt": 10.5,
+      "alignment": "left",
+      "space_before_pt": 0,
+      "space_after_pt": 0,
+      "line_spacing": 1.25
+    }
+  },
+  "formula": {
+    "number_pattern": "[（(]\\s*(\\d+)\\s*[-－—]\\s*(\\d+)\\s*[）)]\\s*$",
+    "minimum_line_spacing_pt": 18,
+    "latin_font": "Times New Roman",
+    "number_must_end_paragraph": true,
+    "number_must_match_current_chapter": true,
+    "number_sequence_starts_at": 1,
+    "allowed_text_colors": ["000000", "auto"]
+  },
+  "table": {
+    "continuation_label": "续上表",
+    "long_table_row_threshold": 15,
+    "continuation_must_repeat_header": true,
+    "continuation_must_match_column_count": true
+  },
+  "required_anchors": [
+    {"id": "STRUCT-001", "label": "中文摘要", "patterns": ["摘要", "摘  要"]},
+    {"id": "STRUCT-002", "label": "英文摘要", "patterns": ["Abstract"]},
+    {"id": "STRUCT-003", "label": "目录", "patterns": ["目录", "目  录"]},
+    {"id": "STRUCT-004", "label": "第一章", "regex": "^第\\s*1\\s*章"},
+    {"id": "STRUCT-005", "label": "结论", "patterns": ["结论", "结  论"]},
+    {"id": "STRUCT-006", "label": "参考文献", "patterns": ["参考文献"]}
+  ],
+  "manual_gates": [
+    "使用 Microsoft Word 更新全部域和目录后，核对目录实际页码。",
+    "导出 PDF 后逐页核对奇偶页页眉和三套页码体系。",
+    "逐页检查标题孤立、异常空白、图表裁切和公式显示。",
+    "在最终分页中确认公式主体位置、编号右对齐及上下标均完整显示。",
+    "在最终分页中确认所有实际跨页表的第二段均有“续上表”并重复表头。"
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "standard": "GB/T 7714-2015",
+  "numeric": {
+    "cluster_pattern": "[\\[［]([0-9０-９\\s,，、;；\\-–—－]+)[\\]］]",
+    "max_reference_number": 999,
+    "max_range_span": 100,
+    "citation_position": "superscript",
+    "position_severity": "minor",
+    "first_citation_starts_at": 1,
+    "circled_numeric_supported": "①–㊿",
+    "circled_range_dash": "–",
+    "circled_range_dash_codepoint": "U+2013",
+    "range_dash_severity": "minor"
+  },
+  "author_year": {
+    "year_pattern": "(?:19|20)\\d{2}[a-z]?",
+    "allow_chinese_narrative": true,
+    "allow_parenthetical_pairs": true
+  },
+  "reference_list": {
+    "heading": "参考文献",
+    "numeric_entry_pattern": "^[\\[［](\\d+)[\\]］]\\s*(.+)$",
+    "example_author_year_marker": "以下为著者-出版年制参考文献示例",
+    "example_numeric_marker": "以下为顺序编码制参考文献示例",
+    "stop_headings": [
+      "在读期间发表的学术论文与研究成果",
+      "附录",
+      "致谢"
+    ]
+  },
+  "gbt7714": {
+    "allowed_types": [
+      "J", "M", "C", "D", "R", "S", "P", "N", "A", "G", "Z",
+      "EB/OL", "DB/OL", "J/OL", "M/OL", "D/OL", "N/OL",
+      "CP/DK", "M/CD"
+    ],
+    "type_pattern": "\\[([A-Z]{1,3}(?:/[A-Z]{1,3})?)\\]",
+    "doi_pattern": "10\\.\\d{4,9}/[-._;()/:A-Z0-9]+",
+    "url_pattern": "https?://\\S+",
+    "access_date_pattern": "[\\[［]\\s*\\d{4}-\\d{1,2}-\\s*\\d{1,2}\\s*[\\]］]",
+    "year_pattern": "(?:18|19|20)\\d{2}(?:[a-z]|-\\d{2}-\\d{2})?",
+    "online_suffix": "/OL"
+  },
+  "severity": {
+    "missing_reference": "major",
+    "unused_reference": "minor",
+    "mixed_system": "major",
+    "duplicate_reference": "major",
+    "number_gap": "major",
+    "field_missing": "minor",
+    "unparsed_entry": "minor",
+    "metadata_unverified": "advisory"
+  }
+}

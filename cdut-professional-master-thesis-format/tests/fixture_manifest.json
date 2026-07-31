@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "privacy": {
+    "contains_real_thesis_text": false,
+    "contains_real_authors_titles_dois_or_item_ids": false,
+    "source_scan": {
+      "docx_scanned": 12,
+      "documents_with_zotero_endnote_or_mendeley_fields": 0
+    }
+  },
+  "fixtures": {
+    "synthetic_citation_locations.docx": "Figure-caption, table-caption, and footnote citation source classification.",
+    "synthetic_formula_numbering_errors.docx": "Duplicate and skipped equation numbering.",
+    "synthetic_table_continuation_mismatch.docx": "Continuation-table column-count and repeated-header mismatch.",
+    "synthetic_field_variants.docx": "Schema-faithful, multi-run Zotero and EndNote field structures with entirely fictional metadata."
+  },
+  "provenance_note": "The provided real thesis contains no Zotero, EndNote, or Mendeley fields. Field fixtures are schema-faithful synthetic samples and must not be described as real anonymized samples."
+}

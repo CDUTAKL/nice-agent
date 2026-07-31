@@ -1,0 +1,38 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Thesis and document artifacts
+*.doc
+*.docx
+*.pdf
+*.png
+*.jpg
+*.jpeg
+
+# Audit, repair, and finalization outputs
+audit-output/
+forward-test*/
+word-smoke*/
+run-manifest.json
+artifact-inventory.json
+manual-review.json
+*_audit.json
+*_audit.md
+repair-log.json
+word-finalize-status.json
+
+# Local credentials and environment
+.env
+.env.*
+*.key
+*.pem
+.venv/
+venv/
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

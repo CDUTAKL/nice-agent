@@ -1,0 +1,4 @@
+interface:
+  display_name: "成都理工大学专业硕士论文格式"
+  short_description: "审计并核验成都理工大学专业硕士论文 DOCX 格式"
+  default_prompt: "Use $cdut-professional-master-thesis-format to audit this thesis DOCX against the 2023-09-05 CDUT professional master template."

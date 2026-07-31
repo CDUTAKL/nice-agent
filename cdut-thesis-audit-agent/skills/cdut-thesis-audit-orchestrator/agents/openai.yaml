@@ -1,0 +1,6 @@
+interface:
+  display_name: "成都理工大学论文审计总控"
+  short_description: "按权限门禁编排论文审计、修复、定稿和视觉验收"
+  default_prompt: "Use $cdut-thesis-audit-orchestrator to run a read-only submission audit on this thesis and summarize the remaining release gates."
+policy:
+  allow_implicit_invocation: true

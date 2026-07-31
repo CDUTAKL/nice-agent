@@ -1,0 +1,91 @@
+---
+name: cdut-professional-master-thesis-format
+description: Audit, compare, repair, or verify Chengdu University of Technology professional master's thesis DOCX files against the 2023-09-05 school template. Use for CDUT thesis formatting and citation checks involving the cover, declarations, abstracts, TOC, headings, body text, sections, headers, page numbering, figures, tables, equations, footnotes, in-text citations, GB/T 7714-2015 references, appendices, or submission-ready DOCX/PDF output.
+---
+
+# CDUT Professional Master Thesis Format
+
+Treat `assets/cdut-professional-master-20230905.docx` as the version-bound formatting authority. Use the extracted rules and deterministic scripts before making formatting judgments.
+
+## Select the mode
+
+- **Inspect**: summarize structure without judging compliance.
+- **Audit**: run read-only checks and produce Markdown plus JSON reports. Use by default.
+- **Repair**: run `scripts/safe_repair.py` on a copy. Its allowlist is deliberately narrow; review the JSON change log.
+- **Finalize**: run `scripts/finalize_with_word.ps1` when Microsoft Word is available to update all stories, TOC, lists, pagination, and export PDF.
+- **Verify**: run `scripts/visual_qa.py` on the Word-exported PDF, inspect every page image, and record manual judgments.
+
+## Audit workflow
+
+1. Confirm the input is a `.docx` file and preserve its SHA-256 hash.
+2. Read `references/format-rules.md` when a reader-facing explanation of a rule is needed.
+3. Read `references/exceptions-and-conflicts.md` before resolving template inconsistencies.
+4. Read `references/citation-audit.md` when interpreting citation/reference findings.
+5. Run:
+
+   ```powershell
+   python scripts/audit_docx.py THESIS.docx --output-dir OUTPUT_DIR
+   ```
+
+6. Review blocker and major findings first.
+7. Review the citation-to-reference mapping, unused list entries, field-system inventory, and GB/T field warnings separately from layout findings.
+8. State that actual TOC page numbers, odd/even headers, page breaks, table continuation, and visual clipping remain unverified until Word/PDF rendering is completed.
+9. Confirm the input hash did not change.
+
+## Cross-reference and field workflow
+
+1. Treat captions/equation numbers as targets and body mentions as references.
+2. Run closure checks for figures, tables, and equations, including duplicate targets, missing targets, unmentioned targets, and numbering gaps.
+3. Inventory bookmarks plus REF/PAGEREF fields. A missing bookmark or visible “reference source not found” is a release blocker.
+4. Parse Word, Zotero, EndNote, and CSL fields at field level with `scripts/field_parser.py`; retain field code, cached result, item identifiers, citation keys, titles, authors, years, and parse status.
+5. Recognize bracketed and circled superscript numeric citations. Circled ①–㊿ are mapped to reference numbers 1–50.
+6. Require U+2013 EN DASH (`–`) inside circled-number ranges. Flag U+002D (`-`) because it sits visually below circled numerals. Repair same-run and adjacent cross-run ranges only when the dash and both circled endpoints are superscript; isolate the dash and set 50% horizontal scale to protect pagination.
+7. Use `scripts/metadata_verify.py` in offline mode by default. `--online` sends reference metadata to Crossref and requires explicit privacy approval.
+
+## Safe repair and release workflow
+
+1. Run `scripts/safe_repair.py INPUT --output COPY --report LOG`.
+2. Reject any proposed change outside the report’s allowlist.
+3. Run Microsoft Word finalization on the repaired copy, never on the source.
+4. Audit the finalized DOCX again.
+5. Run `scripts/visual_qa.py FINAL.pdf --output-dir QA`.
+6. Inspect all page images. Fill the generated `manual-review.json` for every page, including reviewer, timestamp, page status, and notes where needed. Keep its PDF and page-image hashes unchanged.
+7. Confirm blank pages, table continuations, equation visibility, headers/footers, page numbers, and trailing pages.
+8. Deliver the finalized copy, PDF, audit report, visual-QA report, manual review, Word status report, artifact inventory, and repair log together.
+
+## Interpretation rules
+
+- Do not rely only on Word style names. Combine text anchors, outline levels, numbering patterns, section position, direct formatting, inherited formatting, and field codes.
+- Report an uncertain semantic match as advisory; do not treat it as compliant.
+- Treat school or graduate-school notices newer than 2023-09-05 as higher authority than the bundled template.
+- Never silently resolve a conflict listed in `references/exceptions-and-conflicts.md`.
+- Separate formatting findings from academic-content judgments.
+- Do not claim full submission readiness from structural DOCX inspection alone.
+
+## Safety
+
+- Never overwrite the source thesis.
+- Never alter the bundled reference template.
+- Protect cover, declaration, authorization, and signature regions from automatic repair.
+- Preserve fields, bookmarks, equations, captions, references, tracked changes, and section breaks.
+- Require explicit user authorization before any future repair workflow.
+
+## Resources
+
+- `references/format-rules.md`: complete reader-facing format extraction.
+- `references/audit-rules.json`: machine-readable version-bound rules.
+- `references/citation-rules.json`: machine-readable citation and GB/T 7714-2015 audit rules.
+- `references/citation-audit.md`: citation detection, matching, and confidence boundaries.
+- `references/document-structure.md`: semantic recognition and report conventions.
+- `references/exceptions-and-conflicts.md`: template conflicts requiring human confirmation.
+- `assets/cdut-professional-master-20230905.docx`: local authorized reference template.
+- `scripts/audit_docx.py`: read-only auditor, including formula layout/numbering and continuation-table checks.
+- `scripts/citation_audit.py`: in-text citation to reference-list closure and conservative GB/T field auditor.
+- `scripts/crossref_audit.py`: figure/table/equation target-to-mention closure and Word REF/bookmark audit.
+- `scripts/field_parser.py`: field-level Zotero, EndNote, CSL, and Word citation parsing.
+- `scripts/metadata_verify.py`: privacy-gated Crossref metadata verifier.
+- `scripts/finalize_with_word.ps1`: bounded Word field update and PDF export.
+- `scripts/visual_qa.py`: page rendering plus page-by-page automated QA manifest.
+- `scripts/safe_repair.py`: copy-only allowlisted repair with JSON change log.
+- `tests/fixture_manifest.json`: privacy and provenance declaration for regression fixtures; do not describe schema-faithful synthetic fields as real anonymized samples.
+- `tests/`: synthetic, non-identifying regression fixtures and unit tests for citation locations, continuation tables, formulas, and multi-run Word/Zotero/EndNote fields.
