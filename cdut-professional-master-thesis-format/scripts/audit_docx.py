@@ -22,6 +22,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from pagination_flags import inspect_flags
+from typography import inspect_source, source_review, source_summary
 from citation_audit import audit_citations
 from crossref_audit import audit_crossrefs, caption_kind, _is_equation_target
 
@@ -1210,6 +1211,8 @@ def markdown_report(report: dict[str, Any]) -> str:
             keys = ("段落","直接出现","keepNext","keepLines","同时开启","任一开启","pageBreakBefore","suppressLineNumbers","黑方块相关")
             lines.append("|" + group + "|" + "|".join(str(stats[k]) for k in keys) + "|")
         lines.extend(["", "关闭值不计入开启。按段落样式链及文档默认值解析，未模拟表格条件样式。请检查长段、图题和表格是否发生异常跨页。详见 JSON 的 pagination_flags。", "", "## 结论", ""])
+    if 'typography_summary' in report.get('pagination_flags',{}):
+        lines[-2:]=['## 跨平台排版核对','']+['- '+t for t in report['pagination_flags']['typography_summary']]+['','## 结论','']
     if 'pdf' in report.get('pagination_flags',{}):
         current = report['pagination_flags']['pdf']
         lines[-2:] = ['', '## 导出分页', '',
@@ -1423,6 +1426,12 @@ def main() -> int:
     auditor = Auditor(source, rules)
     auditor.run()
     flags = inspect_flags(source)
+    typography=inspect_source(source)
+    flags['typography']=typography
+    flags['typography_summary']=source_summary(typography)
+    if source_review(typography):
+        auditor.add('PROJECT-TYPOGRAPHY','advisory','跨平台排版','分节及字符设置需按模板复核。',
+                    'pagination_flags.typography','核对实际显示与模板',str(source_review(typography)),'manual')
     if args.pdf:
         from printed_pages import scan_pdf, compare_pdf
         rendered = scan_pdf(args.pdf)
@@ -1431,11 +1440,18 @@ def main() -> int:
         def finding(key, observed, level='advisory'):
             auditor.add('PROJECT-PDF-'+key, level, '导出分页', '按物理页及页脚分别核实分页。',
                         '详见 pagination_flags.pdf 与 pdf_compare', '无异常或差异', str(observed), 'manual')
+        from render_probe import scan_render, compare_render, font_evidence, render_summary, render_review
+        probe=scan_render(args.pdf,rendered,typography)
+        probe['font_evidence']=font_evidence(probe,typography,flags['layout']['math_font'])
+        flags['render']=probe
         if rendered['blank']:
             finding('BLANK', rendered['blank'], 'blocker')
         if args.reference_pdf:
             flags['reference_sha256'] = sha256(args.reference_pdf)
-            delta = compare_pdf(scan_pdf(args.reference_pdf),rendered)
+            baseline=scan_pdf(args.reference_pdf)
+            delta = compare_pdf(baseline,rendered)
+            reference=scan_render(args.reference_pdf,baseline,typography)
+            flags['render_delta']=compare_render(reference,probe)
             flags['pdf_compare'] = delta
             if delta['physical_count'] != delta['reference_count']:
                 finding('COUNT', [delta['reference_count'],delta['physical_count']], 'blocker')
@@ -1443,6 +1459,9 @@ def main() -> int:
                         'uncertain','missing_headers','toc_changes','toc_unmatched'):
                 if delta[key]:
                     finding(key.upper(),delta[key])
+        flags['typography_summary']+=render_summary(flags)
+        if render_review(flags):
+            finding('RENDER',render_review(flags))
     markers = flags["marker_check"]
     if not markers["clear"]:
         auditor.add("PROJECT-MARKERS", "blocker" if args.strict_markers else "advisory",
@@ -1496,6 +1515,9 @@ def main() -> int:
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     md_path.write_text(markdown_report(report), encoding="utf-8")
+    if args.pdf:
+        from render_probe import detail_report
+        (args.output_dir / (stem+'_objects.md')).write_text(detail_report(flags),encoding='utf-8-sig')
 
     print(f"Markdown report: {md_path}")
     print(f"JSON report: {json_path}")

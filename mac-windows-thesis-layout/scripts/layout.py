@@ -5,6 +5,8 @@ from collections import Counter
 from lxml import etree as ET
 import fitz, hashlib
 from printed_pages import scan_pdf, compare_pdf
+from typography import inspect_source, source_summary
+from render_probe import detail_report, scan_render, compare_render, font_evidence, render_summary
 from guards import page_stats, reject, summary, release_check
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
@@ -184,13 +186,19 @@ def main():
     def sha(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
     source_hash,baseline_hash=sha(src),sha(args.baseline)
-    def inspect(pdf):
+    source=inspect_source(src)
+    base_objects=scan_render(args.baseline,base_scan,source)
+    def inspect(pdf, document):
         current=read_pdf(pdf)
         data=compare(base,current,keys,ref)
         current_scan=scan_pdf(pdf)
         data['paper']=compare_pdf(base_scan,current_scan)
         data['reference_map']=base_scan['records']
         data['current_map']=current_scan['records']
+        actual=source if document==src else inspect_source(document)
+        actual_render=scan_render(pdf,current_scan,actual)
+        actual_render['font_evidence']=font_evidence(actual_render,actual,flags['layout']['math_font'])
+        data.update(typography=actual,render=actual_render,render_delta=compare_render(base_objects,actual_render))
         gaps=page_stats(pdf)
         data.update(baseline_sha256=baseline_hash, pdf_sha256=sha(pdf),
                     page_text_diff=[i+1 for i in range(max(len(base[0]),len(current[0])))
@@ -207,13 +215,15 @@ def main():
     win=args.word_pdf or out/'word-before.pdf'
     if not args.word_pdf:
         export(src,win,out/'word-layout.json')
-    old=inspect(win)
+    report('reference-render.json',base_objects)
+    old=inspect(win,src)
     live=None if args.word_pdf else json.loads((out/'word-layout.json').read_text(encoding='utf8'))
     def evaluate(info,live,document,flags):
         info['docx_sha256']=sha(document)
         if sha(src)!=source_hash or sha(args.baseline)!=baseline_hash:
             raise RuntimeError('Source or baseline changed during verification')
         info['marker_check']=flags['marker_check']
+        info['typography_summary']=source_summary(info['typography'])+render_summary(info)
         info['release']=release_check(info,live,info['marker_check'],args.expected_pages)
     def finish(info):
         gate=info['release']
@@ -223,6 +233,7 @@ def main():
         return 0
     evaluate(old,live,src,flags)
     report('before.json',old)
+    (out/'objects.md').write_text(detail_report(old),encoding='utf-8-sig')
     (out/'review.txt').write_text(summary(old,live),encoding='utf-8-sig')
     print('Reference, Word, matched, moved, first [Mac page, Word page, paragraph, offset, text]:',
           old['target'],old['pages'],old['matched'],len(old['moved']),old['moved'][:1])
@@ -260,7 +271,7 @@ def main():
                     attempts+=1
                     pdf.unlink(missing_ok=True)
                     export(doc,pdf,Path(tmp)/'layout.json')
-                    new=inspect(pdf)
+                    new=inspect(pdf,doc)
                     actual_layout=json.loads((Path(tmp)/'layout.json').read_text(encoding='utf8'))
                     reasons=reject(old,new,live,actual_layout)
                     history.append(dict(index=i,step=step,reasons=reasons))
@@ -282,6 +293,7 @@ def main():
                     break
             if not accepted:
                 break
+    (out/'objects-after.md').write_text(detail_report(old),encoding='utf-8-sig')
     report('after.json',dict(old,changes_twips={i:v for i,v in changes.items() if v!='release'},
                               released=[i for i,v in changes.items() if v=='release'],attempts=attempts,history=history))
     (out/'result.txt').write_text(('候选副本须人工复核' if changes else '未生成候选副本，保留原稿')+'\n'+summary(old,live),encoding='utf-8-sig')

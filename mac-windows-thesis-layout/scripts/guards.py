@@ -31,6 +31,12 @@ def risks(report):
 
 def reject(old, new, before, after):
     reasons = []
+    if any(item not in old.get('render',{}).get('issues',[]) for item in new.get('render',{}).get('issues',[])):
+        reasons.append('新增图表分离、表尾移页或公式风险')
+    def changed_equations(info):
+        return {e['key'] for e in info.get('render_delta',{}).get('equations',[]) if e['review']}
+    if changed_equations(new)-changed_equations(old):
+        reasons.append('新增公式高度异常')
     for key in ('blank','moved','header_changes','missing_headers','toc_changes','toc_unmatched','low_tables','uncertain'):
         if any(item not in old.get('paper',{}).get(key,[]) for item in new.get('paper',{}).get(key,[])):
             reasons.append('新出现的分页差异 '+key)
@@ -71,6 +77,9 @@ def summary(info, live):
         lines.append('Word 表格复核项（表序号、类型、跨度或行号）'+str(sorted(risks(live))))
         if live['physical_pages'] != info['pages']:
             lines.append('警告：Word 与 PDF 页数不同。')
+    if 'typography_summary' in info:
+        lines.extend(t for t in info['typography_summary'] if t not in info.get('release',{}).get('review',[]))
+        lines.append('逐项清单见 objects.md，修订后另查 objects-after.md。')
     if 'paper' in info:
         delta=info['paper']
         lines += ['基准与对照的全白物理页 '+str([delta['baseline_blank'],delta['blank']]),
@@ -102,6 +111,12 @@ def release_check(info,live,markers,expected=None):
                      ('missing_headers','缺失页脚定位'),('toc_changes','目录页码变化'),('toc_unmatched','目录项不匹配')]:
         if paper.get(key):
             review.append(desc+' '+str(paper[key]))
+    if 'render' in info:
+        from render_probe import render_review
+        from typography import source_review
+        review.extend(source_review(info['typography'])+render_review(info))
+        if live and str(live.get('compatibility_mode','')) not in info['typography']['compatibility']['modes']:
+            review.append('Word 实际兼容模式与源文件声明不一致或缺失')
     if markers['count']:
         failures.append(f"非标题段落存在分页标记，共 {markers['count']} 段")
     if markers['review_tables']:
