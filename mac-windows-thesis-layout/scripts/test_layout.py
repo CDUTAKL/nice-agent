@@ -34,3 +34,39 @@ def test_word_report():
     data=word_pagination(doc)
     assert data['tables'][0]['split_rows']==[[2,2,3]]
     assert data['toc']==[['标题\t1']]
+
+
+def test_reject_regression():
+    from copy import deepcopy
+    from guards import reject
+    info=dict(target=96,pages=97,size_changes=[],missing=[],fonts=[],text_digest='same',
+              extra_gaps=[],moved=[[12,13,1,1],[13,14,2,2]])
+    improved=dict(info,pages=96,moved=[])
+    word=dict(physical_pages=96,toc=[],tables=[dict(table=1,start=2,end=2,split_rows=[])])
+    assert not reject(info,improved,word,word)
+    for key,value in [('extra_gaps',[25]),('fonts',['other']),('text_digest','changed'),
+                      ('missing',[[1,1]]),('moved',[[12,14,1,1]]),('pages',95)]:
+        assert reject(info,dict(improved,**{key:value}),word,word)
+    trial=deepcopy(word)
+    trial['tables'][0].update(end=3,split_rows=[[3,2,3]])
+    assert reject(info,improved,word,trial)
+    assert reject(info,improved,word,dict(word,toc=['changed']))
+
+
+def test_protection(tmp_path):
+    from docx import Document
+    doc=Document()
+    for prefix in ['这是普通正文','图 3-1','[25]','标题','受保护的段落']:
+        p=doc.add_paragraph(prefix+'正文内容较长。'*20)
+        p.paragraph_format.keep_together=True
+    doc.paragraphs[3].style='Heading 1'
+    doc.paragraphs[4].paragraph_format.keep_with_next=True
+    src=tmp_path/'in.docx'
+    dest=tmp_path/'out.docx'
+    doc.save(src)
+    original=src.read_bytes()
+    assert patch(src,dest,{0:'release'})
+    assert Document(dest).paragraphs[0].paragraph_format.keep_together is False
+    for i in range(1,5):
+        assert not patch(src,dest,{i:'release'})
+    assert src.read_bytes()==original

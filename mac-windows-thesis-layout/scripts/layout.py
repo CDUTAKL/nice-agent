@@ -3,7 +3,8 @@ import argparse, bisect, json, os, re, shutil, tempfile, zipfile
 from pathlib import Path
 from collections import Counter
 from lxml import etree as ET
-import fitz
+import fitz, hashlib
+from guards import page_stats, reject, summary
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 def clean(t):
@@ -93,7 +94,7 @@ def export(src,dest,layout_report=None):
                                ConfirmConversions=False,Visible=False)
         doc.Repaginate()
         if layout_report is not None:
-            layout_report.write_text(json.dumps(word_pagination(doc),ensure_ascii=False,indent=2),encoding='utf8')
+            layout_report.write_text(json.dumps(dict(word_pagination(doc),word_version=str(app.Version),compatibility_mode=doc.CompatibilityMode),ensure_ascii=False,indent=2),encoding='utf8')
         doc.ExportAsFixedFormat(str(dest.resolve()),17,OpenAfterExport=False)
     finally:
         try:
@@ -106,19 +107,38 @@ def export(src,dest,layout_report=None):
             finally:
                 app.Quit(0)
 
-def patch(src,dest,changes):
+def patch(src,dest,changes,flags=None):
+    from pagination_flags import inspect_flags
+    if flags is None:
+        flags=inspect_flags(src)
+    rows={r['body_index']:r for r in flags['details'] if r['body_index'] is not None}
     with zipfile.ZipFile(src) as z:
         root=ET.fromstring(z.read('word/document.xml'))
         ps=root.findall(W+'body/'+W+'p')
         for i,delta in changes.items():
             p=ps[i]
+            row=rows.get(i,{})
+            text=''.join(t.text or '' for t in p.iter(W+'t')).strip()
+            if (row.get('group')=='标题候选' or re.match(r'^(图|表|续表|注|附录|关键词|参考文献|第.{1,6}章|[（(]\d+[）)]|\[\d+\])',text)
+                or set(row.get('enabled',())) & {'keepNext','pageBreakBefore'}
+                or delta not in ('release',-1,-2,-4)):
+                return False
             runs=p.findall(W+'r')
             if (len(''.join(p.itertext()))<60 or not runs or
                 any(c.tag not in (W+'pPr',W+'r') for c in p) or
                 any(c.tag not in (W+'rPr',W+'t') for r in runs for c in r) or
                 any(p.find('.//'+W+t) is not None for t in
-                    ('sectPr','pageBreakBefore','numPr','outlineLvl','keepNext','keepLines','rStyle','vertAlign')) or
+                    ('sectPr','numPr','outlineLvl','rStyle','vertAlign','pPrChange','rPrChange')) or
                 any(n.get(W+'val') not in ('Normal','正文','a','1body') for n in p.iter(W+'pStyle'))):
+                return False
+            if delta=='release':
+                # 只试解除普通正文显式开启的段中不分页，不改样式或相邻绑定。
+                field=p.find(W+'pPr/'+W+'keepLines')
+                if field is None or 'keepLines' not in row.get('enabled',[]) or not text.endswith(('。','！','？','.')):
+                    return False
+                field.set(W+'val','0')
+                continue
+            if 'keepLines' in row.get('enabled',[]):
                 return False
             for r in runs:
                 pr=r.find(W+'rPr')
@@ -138,9 +158,12 @@ def main():
     ap.add_argument('docx',type=Path)
     ap.add_argument('baseline',type=Path)
     ap.add_argument('--word-pdf',type=Path)
+    ap.add_argument('--body-start',type=int,default=10,help='First physical body page (1-based)')
     ap.add_argument('--repair',action='store_true')
     ap.add_argument('--out',required=True,type=Path)
     args=ap.parse_args()
+    if args.body_start<1:
+        ap.error('Invalid body start')
     if (args.repair and args.word_pdf) or (not args.word_pdf and os.name!='nt'):
         ap.error('Repair requires live Windows Word. Offline comparison requires --word-pdf.')
     out=args.out
@@ -151,17 +174,27 @@ def main():
     keys=anchors(root)
     base=read_pdf(args.baseline)
     ref=locate(base[0],keys)
+    baseline_gaps=page_stats(args.baseline)
     def inspect(pdf):
-        return compare(base,read_pdf(pdf),keys,ref)
+        current=read_pdf(pdf)
+        data=compare(base,current,keys,ref)
+        gaps=page_stats(pdf)
+        data.update(text_digest=hashlib.sha256(''.join(current[0]).encode()).hexdigest(),
+                    bottom_gaps_pt=gaps,extra_gaps=[i for i,(a,b) in enumerate(zip(baseline_gaps,gaps),1) if b-a>18],
+                    reference_only_fonts=sorted(set(base[1])-set(current[1])))
+        return data
     def report(name,obj):
         (out/name).write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding='utf8')
     from pagination_flags import inspect_flags
-    report('pagination_flags.json',inspect_flags(src))
+    flags=inspect_flags(src)
+    report('pagination_flags.json',flags)
     win=args.word_pdf or out/'word-before.pdf'
     if not args.word_pdf:
         export(src,win,out/'word-layout.json')
     old=inspect(win)
+    live=None if args.word_pdf else json.loads((out/'word-layout.json').read_text(encoding='utf8'))
     report('before.json',old)
+    (out/'review.txt').write_text(summary(old,live),encoding='utf-8-sig')
     print('Reference, Word, matched, moved, first [Mac page, Word page, paragraph, offset, text]:',
           old['target'],old['pages'],old['matched'],len(old['moved']),old['moved'][:1])
     if old['moved']:
@@ -173,30 +206,32 @@ def main():
     if not args.repair:
         return
     changes={}
+    history=[]
     attempts=0
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         doc=Path(tmp)/'trial.docx'
         pdf=doc.with_suffix('.pdf')
-        while (old['target']<=old['pages']<=old['target']+1 and old['moved'] and attempts<24 and
+        while (live['physical_pages']==old['pages'] and old['target']<=old['pages']<=old['target']+1 and old['moved'] and attempts<24 and
                not old['size_changes'] and old['matched']>=0.9*max(len(ref),100)):
             page,actual,index,*_=old['moved'][0]
-            if actual<=page or page<9:
+            if actual<=page or page<args.body_start:
                 break
-            choices=sorted({i for (i,j),n in ref.items() if n in (page,page-1) and n>=9 and i<=index and i not in changes},reverse=True)
+            choices=sorted({i for (i,j),n in ref.items() if n in (page,page-1) and n>=args.body_start and i<=index and i not in changes},reverse=True)
             accepted=False
-            for i in choices[:8]:
-                for step in (-1,-2,-4):
+            for step in ('release',-1,-2,-4):
+                for i in choices[:8]:
                     trial={**changes,i:step}
-                    if attempts>=24 or not patch(src,doc,trial):
+                    if attempts>=24 or not patch(src,doc,trial,flags):
                         continue
                     attempts+=1
                     pdf.unlink(missing_ok=True)
                     export(doc,pdf,Path(tmp)/'layout.json')
                     new=inspect(pdf)
-                    moved=lambda v:{(row[2],row[3]) for row in v['moved']}
-                    if (old['target']<=new['pages']<=old['pages'] and not new['size_changes']
-                        and set(map(tuple,new['missing']))<=set(map(tuple,old['missing']))
-                        and moved(new)<moved(old)):
+                    actual_layout=json.loads((Path(tmp)/'layout.json').read_text(encoding='utf8'))
+                    reasons=reject(old,new,live,actual_layout)
+                    history.append(dict(index=i,step=step,reasons=reasons))
+                    if not reasons:
+                        live=actual_layout
                         old,changes,accepted=new,trial,True
                         shutil.copyfile(Path(tmp)/'layout.json',out/'candidate-layout.json')
                         shutil.copyfile(doc,out/'candidate.docx')
@@ -206,7 +241,9 @@ def main():
                     break
             if not accepted:
                 break
-    report('after.json',dict(old,changes_twips=changes,attempts=attempts))
+    report('after.json',dict(old,changes_twips={i:v for i,v in changes.items() if v!='release'},
+                              released=[i for i,v in changes.items() if v=='release'],attempts=attempts,history=history))
+    (out/'result.txt').write_text(('候选副本须人工复核' if changes else '未生成候选副本，保留原稿')+'\n'+summary(old,live),encoding='utf-8-sig')
     print('Candidate changes (paragraph:twips)',changes,'pages',old['pages'],'moved',len(old['moved']))
 if __name__=='__main__':
     main()

@@ -18,6 +18,7 @@ def inspect_flags(source):
     defaults = styles.find(W+'docDefaults/'+W+'pPrDefault')
     tables = {t:i for i,t in enumerate(body.iter(W+'tbl'),1)}
     counts = {k:Counter() for k in ('标题候选','非标题','表格','合计')}
+    body_ids = {p:i for i,p in enumerate(body.findall(W+'p'))}
     rows = []
     for i,p in enumerate(body.iter(W+'p'),1):
         if any(a.tag in (W+'txbxContent',W+'del') for a in p.iterancestors()):
@@ -58,8 +59,8 @@ def inspect_flags(source):
                 c[tag] += tag in enabled
                 c[tag+'直接关闭'] += origin=='direct' and val in ('0','false','off')
                 c[tag+'继承开启'] += origin!='direct' and tag in enabled
-        if direct or enabled:
-            rows.append(dict(index=i,table=tables.get(table),group=group,
+        if direct or enabled or heading:
+            rows.append(dict(index=i,body_index=body_ids.get(p),table=tables.get(table),group=group,
                              text=''.join(n.text or '' for n in p.iter(W+'t'))[:50],
                              properties=values,enabled=sorted(enabled)))
     return dict(summary=counts,details=rows)
