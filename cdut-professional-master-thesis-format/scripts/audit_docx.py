@@ -22,7 +22,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from citation_audit import audit_citations
-from crossref_audit import audit_crossrefs
+from crossref_audit import audit_crossrefs, caption_kind, _is_equation_target
 
 
 SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2, "advisory": 3}
@@ -165,7 +165,7 @@ def font_matches(actual: str, expected: str) -> bool:
     return actual.casefold() in {value.casefold() for value in FONT_ALIASES.get(expected, {expected})}
 
 
-def paragraph_kind(text: str) -> str | None:
+def paragraph_kind(text: str, paragraph: Paragraph | None = None) -> str | None:
     compact = normalized(text)
     if compact == "摘要":
         return "abstract_zh_heading"
@@ -184,7 +184,9 @@ def paragraph_kind(text: str) -> str | None:
     if re.match(r"^\d+\.\d+(?:\s|$)", text.strip()):
         return "heading2"
     if re.match(r"^(图|表)\s*\d+\s*[-－—]\s*\d+", text.strip()):
-        return "caption"
+        if paragraph is not None:
+            return "caption" if caption_kind(paragraph, text) else None
+        return "caption" if re.match(r"^[图表]\s*\d+\s*[-－—]\s*\d+\s+\S", text.strip()) and "。" not in text else None
     if compact == "续上表":
         return "continuation_label"
     return None
@@ -546,7 +548,7 @@ class Auditor:
             if not text:
                 continue
             compact = normalized(text)
-            kind = paragraph_kind(text)
+            kind = paragraph_kind(text, paragraph)
             style_name = (paragraph.style.name or "").casefold()
             is_toc_entry = (
                 kind != "toc_heading"
@@ -601,30 +603,32 @@ class Auditor:
                 formula_paragraphs.append((f"段落 {body_paragraph}", block))
                 continue
             table_index += 1
-            seen_cells: set[int] = set()
+            seen_cells: set[Any] = set()
             for row_index, row in enumerate(block.rows, start=1):
                 row_paragraphs: list[tuple[int, int, Paragraph]] = []
                 for column_index, cell in enumerate(row.cells, start=1):
-                    if id(cell._tc) in seen_cells:
+                    if cell._tc in seen_cells:
                         continue
-                    seen_cells.add(id(cell._tc))
+                    seen_cells.add(cell._tc)
                     for paragraph_index, paragraph in enumerate(
                         cell.paragraphs, start=1
                     ):
                         row_paragraphs.append(
                             (column_index, paragraph_index, paragraph)
                         )
-                numbered = [
-                    item for item in row_paragraphs if number_re.search(item[2].text)
-                ]
+                # 参数配置列也可能使用独立数学对象。仅当本行其余单元格为空时，
+                # 才将未编号的数学对象视作单独一行的公式，继续检查缺号。
+                numbered = []
+                for item in row_paragraphs:
+                    para = item[2]
+                    content = para.text.strip()
+                    match = number_re.search(content)
+                    if match and _is_equation_target(para, content, match):
+                        numbered.append(item)
                 selected = numbered or [
-                    item
-                    for item in row_paragraphs
-                    if (
-                        len(row.cells) >= 3
-                        and "<m:oMathPara" in item[2]._p.xml
-                    )
-                    or "<w:object" in item[2]._p.xml
+                    item for item in row_paragraphs
+                    if ("<m:oMathPara" in item[2]._p.xml or "<w:object" in item[2]._p.xml)
+                    and not any(p.text.strip() for col, _, p in row_paragraphs if col != item[0])
                 ]
                 for column_index, paragraph_index, paragraph in selected:
                     formula_paragraphs.append(
@@ -648,6 +652,8 @@ class Auditor:
             has_math = "<m:oMath" in xml
             has_object = "<w:object" in xml
             number_match = number_re.search(text)
+            if number_match and not _is_equation_target(paragraph, text, number_match):
+                number_match = None
             is_display_formula = bool(has_math_para or has_object or number_match)
             if not is_display_formula:
                 continue

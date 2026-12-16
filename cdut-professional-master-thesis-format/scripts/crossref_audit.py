@@ -53,12 +53,12 @@ def _blocks(document: Any) -> Iterable[Paragraph | Table]:
 
 
 def _paragraphs_in_table(table: Table) -> Iterable[tuple[Paragraph, str]]:
-    seen: set[int] = set()
+    seen: set[Any] = set()
     for row_no, row in enumerate(table.rows, start=1):
         for col_no, cell in enumerate(row.cells, start=1):
-            if id(cell._tc) in seen:
+            if cell._tc in seen:
                 continue
-            seen.add(id(cell._tc))
+            seen.add(cell._tc)
             for paragraph in cell.paragraphs:
                 yield paragraph, f"第{row_no}行第{col_no}列"
 
@@ -68,26 +68,35 @@ def _label(kind: str, chapter: int, sequence: int) -> str:
 
 
 def _is_caption(paragraph: Paragraph, text: str, match: re.Match[str]) -> bool:
-    prefix = text[: match.start()].strip()
-    has_seq = bool(re.search(r"\bSEQ\b", paragraph._p.xml, re.I))
+    """区分编号开头的说明段与题注。不能只凭段首编号改变正文格式。"""
+    if text[:match.start()].strip() not in {"", "续", "续上"}:
+        return False
+    tail = text[match.end():]
     style = (paragraph.style.name or "").casefold()
-    return has_seq or (
-        ("caption" in style or "题注" in style)
-        and (not prefix or prefix in {"续", "续上"})
-    ) or (
-        (not prefix or prefix in {"续", "续上"})
-        and len(text) <= 120
-        and not re.search(r"[。；;：:！？!?]", text)
-    )
+    if "caption" in style or "题注" in style or re.search(r"\bSEQ\b", paragraph._p.xml, re.I):
+        return True
+    if re.search(r"[。；;！？!?]", tail) or re.match(r"\s*(?:中[，,]|所示|显示|表明|给出|列出|展示|可见|[（(][a-zA-Z][）)])", tail):
+        return False
+    # 同时保留格式有误但居中的题注，供后续样式审查。
+    return (tail[:1].isspace() or paragraph.alignment == 1) and bool(tail.strip())
+
+
+def caption_kind(paragraph: Paragraph, text: str) -> str | None:
+    match = LABEL_RE.search(text)
+    return match.group("kind") if match and _is_caption(paragraph, text, match) else None
 
 
 def _is_equation_target(paragraph: Paragraph, text: str, match: re.Match[str]) -> bool:
+    """只识别独立编号与行末陈列式。行内数学对象也可与正文引用共存。"""
+    before = text[:match.start()].strip()
+    if text[match.end():].strip(" \t。.,，;；") or re.search(r"(?:式|见|由|如|按|根据|参照|代入|及|与|、|至)$", before):
+        return False
+    if not before:
+        return True
     xml = paragraph._p.xml
-    return (
-        "<m:oMath" in xml
-        or "<w:object" in xml
-        or match.end() >= len(text.rstrip()) - 1
-    )
+    return bool("<m:oMathPara" in xml or "<w:object" in xml
+                or re.search(r"[=≈≤≥∑∫]", before) or "\t" in text[:match.start()]
+                or ("<m:oMath" in xml and not re.search(r"[一-龥]", before)))
 
 
 def _field_inventory(source: Path) -> dict[str, Any]:
@@ -202,6 +211,12 @@ def audit_crossrefs(document: Any, source: Path) -> dict[str, Any]:
                 len(items),
             )
         if key not in mention_map:
+            if items[0].kind == "公式":
+                # 模板只要求分章编号和位置，未要求每个公式都按号回引。
+                add("XREF-EQUATION-CONTEXT", "advisory",
+                    f"{items[0].label} 未找到显式式号引用，请核对上下文是否已引出或解释。",
+                    items[0].location, "查看公式前后文", 0)
+                continue
             add(
                 "XREF-TARGET-UNMENTIONED",
                 "minor",

@@ -2,3 +2,4 @@ python-docx
 lxml
 pdfplumber
 Pillow
+-r mac-windows-thesis-layout/requirements.txt

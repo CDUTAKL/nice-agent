@@ -1,0 +1,24 @@
+---
+name: mac-windows-thesis-layout
+description: 比对 Mac WPS 基准 PDF 和 Windows 桌面 Microsoft Word 的论文分页，定位 96 页变 97 页、字体替换、换行及图表漂移，生成可撤销的局部修订副本。在用户要求跨平台论文排版、分页核验或格式修订时使用。
+---
+
+# Mac 与 Windows 学位论文分页复核
+快捷入口：解压到可写目录，将送审稿副本命名为 thesis.docx，将同版 Mac PDF 命名为 mac.pdf，放在 Windows.cmd 旁。双击该脚本，先看检查报告，确认修订时选 Y。需 Python 3.12 和 Microsoft Word。
+
+使用同一版 DOCX 与 Mac 最终 PDF。文件须来自可信来源。Windows 使用桌面 Word，不用第三方渲染器代替。先关闭原稿，检查 A4、默认打印机、Word 兼容模式和字体替换。使用 Python 3.11/3.12，先在本技能目录运行以下命令。输出目录每次换新名称。
+```powershell
+py -3.12 -m pip install -r requirements.txt
+py -3.12 scripts/layout.py "送审稿.docx" "Mac基准.pdf" --out 检查01
+```
+已有 Windows Word 导出的 PDF 时可在任一系统加 --word-pdf "Windows.pdf" 离线比较。Mac 使用 python3。仅查阅时止于此。以物理页编号为准。before.json 的 moved 每行依次为基准页、Word 页、零起算的正文段落索引、归一化字符位置及定位短句。先对照首处前后的 mac、word PNG，判断哪一段换行、哪一张表跨页。检查 fonts 与 reference_fonts，PDF 字体名差异只作线索。先处理缺失字体后重新导出。核实两篇文本相同。字段刷新导致的目录变化、节设置或纸型错误须先单独处理。
+
+## 授权修订
+核对校规允许微调字符间距后，在 Windows 运行
+```powershell
+py -3.12 scripts/layout.py "送审稿.docx" "Mac基准.pdf" --repair --out 修订01
+```
+仅适用本论文前八个物理页为前置页的长文档。匹配率不足九成、纸张尺寸明显不同、页数差超出 0 至 +1 或首处偏移在前置页时不自动改。最多 24 次 Word 实测。仅对附近普通长段落尝试字距收紧 0.05、0.10、0.20 磅。表格、图、公式、交叉引用、分节和显式标题跳过。每次要求偏移锚点严格减少，无新增失配或页数恶化。失败保留原稿并定位需手调的对象。仅存在改善时输出 candidate.docx、candidate.pdf。after.json 记录变动段落和字距（1/20 磅）。不覆盖原稿。
+
+## 验收
+锚点按正文汉字及字母数字匹配，页眉页脚被裁去，图片、公式及无锚点页不能靠此判定。逐页检查 no_anchor_pages、missing、表格续页、公式编号、图题、最后一行与页脚。调用 cdut-professional-master-thesis-format 审核副本，复核变动段落是否符合学校要求。若更新目录及域，另存后重新导出再比对。报告页数、首处偏移、未解决项与 Word 版本，仍有问题时标记候选稿。禁止单靠页数判为一致。不要把论文传到 GitHub。

@@ -32,7 +32,7 @@
   "gbt7714": {
     "allowed_types": [
       "J", "M", "C", "D", "R", "S", "P", "N", "A", "G", "Z",
-      "EB/OL", "DB/OL", "J/OL", "M/OL", "D/OL", "N/OL",
+      "EB/OL", "DB/OL", "DS", "DS/OL", "J/OL", "M/OL", "D/OL", "N/OL",
       "CP/DK", "M/CD"
     ],
     "type_pattern": "\\[([A-Z]{1,3}(?:/[A-Z]{1,3})?)\\]",

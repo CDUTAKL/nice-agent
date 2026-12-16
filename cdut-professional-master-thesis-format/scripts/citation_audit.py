@@ -15,6 +15,16 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from field_parser import parse_fields
+from crossref_audit import caption_kind
+
+# 卷后允许省略期号，页码范围和带字母的文章编号均可作为定位信息。
+# 仅查文献主体，避免把 DOI、网址或时间戳当成卷页。
+def has_journal_locator(text: str) -> bool:
+    core = re.split(r"(?i)\bdoi\s*[:：]|https?://", text, maxsplit=1)[0]
+    return bool(re.search(
+        r"(?<![\d.])\d{1,4}\s*(?:[（(]\s*[A-Za-z]?\d+\s*[）)])?\s*[:：]\s*"
+        r"(?:[A-Za-z]{0,8}\d+[A-Za-z]?)(?:\s*[-–—]\s*[A-Za-z]?\d+)?(?=\s|[.,，。;；\[]|$)", core))
+
 
 
 FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
@@ -570,12 +580,12 @@ def audit_citations(
         base_type = entry.type_marker.split("/")[0] if entry.type_marker else None
         if base_type == "J":
             check(
-                bool(re.search(r"\b\d+\s*\(\s*\d+\s*\)\s*:\s*\d+", after_marker)),
+                has_journal_locator(after_marker),
                 "REF-JOURNAL-VOLUME-PAGES",
                 severity["field_missing"],
-                "期刊文献缺少可识别的卷(期):页码。",
+                "未识别期刊卷页或文章编号，请核查原刊著录。",
                 location,
-                "卷(期):页码",
+                "卷（如有期号则列期号）及页码或文章编号",
                 after_marker,
             )
         elif base_type == "M" and "//" not in raw:
@@ -769,12 +779,8 @@ def audit_citations(
                 in_references = False
             if in_references or not text:
                 continue
-            source_kind = (
-                "figure_caption"
-                if re.match(r"^图\s*\d", text)
-                else "table_caption"
-                if re.match(r"^表\s*\d", text)
-                else "body"
+            source_kind = {"图": "figure_caption", "表": "table_caption"}.get(
+                caption_kind(block, text), "body"
             )
             scan_paragraph(
                 block,
@@ -785,12 +791,12 @@ def audit_citations(
             table_counter += 1
             if in_references:
                 continue
-            seen_cells: set[int] = set()
+            seen_cells: set[Any] = set()
             for row_index, row in enumerate(block.rows, start=1):
                 for column_index, cell in enumerate(row.cells, start=1):
-                    if id(cell._tc) in seen_cells:
+                    if cell._tc in seen_cells:
                         continue
-                    seen_cells.add(id(cell._tc))
+                    seen_cells.add(cell._tc)
                     for paragraph in cell.paragraphs:
                         if paragraph.text.strip():
                             scan_paragraph(

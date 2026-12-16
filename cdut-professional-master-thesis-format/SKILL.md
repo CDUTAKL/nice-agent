@@ -5,7 +5,8 @@ description: Audit, compare, repair, or verify Chengdu University of Technology 
 
 # CDUT Professional Master Thesis Format
 
-Treat `assets/cdut-professional-master-20230905.docx` as the version-bound formatting authority. Use the extracted rules and deterministic scripts before making formatting judgments.
+
+Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-professional-master-20230905.docx` is absent, locate the authorized original DOCX, verify its version and read its comments. Disclose if no original is available. Use the extracted rules and deterministic scripts before making formatting judgments.
 
 ## Select the mode
 
@@ -34,7 +35,7 @@ Treat `assets/cdut-professional-master-20230905.docx` as the version-bound forma
 
 ## Cross-reference and field workflow
 
-1. Treat captions/equation numbers as targets and body mentions as references.
+1. Distinguish caption titles from sentences starting with figure/table numbers. Treat isolated display numbers as targets and inline references as mentions. Review equations without explicit mentions in context as advisory items. Never auto-format explanatory prose as captions.
 2. Run closure checks for figures, tables, and equations, including duplicate targets, missing targets, unmentioned targets, and numbering gaps.
 3. Inventory bookmarks plus REF/PAGEREF fields. A missing bookmark or visible “reference source not found” is a release blocker.
 4. Parse Word, Zotero, EndNote, and CSL fields at field level with `scripts/field_parser.py`; retain field code, cached result, item identifiers, citation keys, titles, authors, years, and parse status.
