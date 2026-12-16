@@ -70,3 +70,19 @@ def test_protection(tmp_path):
     for i in range(1,5):
         assert not patch(src,dest,{i:'release'})
     assert src.read_bytes()==original
+
+
+def test_page_gate_requires_live_word_and_checks_count():
+    from guards import release_check
+    markers=dict(count=0,review_tables=[])
+    info=dict(target=96,pages=96,size_changes=[],matched=120,missing=[],moved=[],extra_gaps=[])
+    live=dict(physical_pages=96,tables=[])
+    assert release_check(info,None,markers,96)['review']
+    assert not release_check(info,live,markers,96)['failures']
+    assert release_check(info,dict(live,physical_pages=97),markers,96)['failures']
+    both97=dict(info,target=97,pages=97)
+    assert release_check(both97,dict(live,physical_pages=97),markers,96)['failures']
+    assert release_check(dict(info,pages=97),None,markers,96)['failures']
+    assert release_check(dict(info,moved=[[10,11,20,2,'正文']]),live,markers,96)['failures']
+    assert release_check(info,live,dict(markers,count=1),96)['failures']
+    assert release_check(info,live,dict(markers,review_tables=[1]),96)['review']

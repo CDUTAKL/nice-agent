@@ -7,6 +7,10 @@ from lxml import etree as ET
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 
 
+# 这四项会触发段落左侧的分页标记。孤行控制另计，不能混入。
+MARKS = ('keepNext','keepLines','pageBreakBefore','suppressLineNumbers')
+
+
 def inspect_flags(source):
     with zipfile.ZipFile(source) as archive:
         body = ET.fromstring(archive.read('word/document.xml')).find(W+'body')
@@ -20,6 +24,25 @@ def inspect_flags(source):
     counts = {k:Counter() for k in ('标题候选','非标题','表格','合计')}
     body_ids = {p:i for i,p in enumerate(body.findall(W+'p'))}
     rows = []
+    affected = []
+    # 表格样式可能按行或列有不同设置。无法确定适用范围时交给 Word 复核。
+    table_styles = {a.get(W+'styleId'):a for a in styles.findall(W+'style')
+                    if a.get(W+'type')=='table'}
+    default_table = next((k for k,v in table_styles.items() if v.get(W+'default') in ('1','true','on')),None)
+    uncertain = []
+    for tbl,num in tables.items():
+        name = tbl.find(W+'tblPr/'+W+'tblStyle')
+        key = name.get(W+'val') if name is not None else default_table
+        seen = set()
+        while key in table_styles and key not in seen:
+            seen.add(key)
+            s = table_styles[key]
+            if any(node.tag in {W+tag for tag in MARKS} and node.get(W+'val','1') in ('1','true','on')
+                   for node in s.iter()):
+                uncertain.append(num)
+                break
+            parent = s.find(W+'basedOn')
+            key = None if parent is None else parent.get(W+'val')
     for i,p in enumerate(body.iter(W+'p'),1):
         if any(a.tag in (W+'txbxContent',W+'del') for a in p.iterancestors()):
             continue
@@ -41,16 +64,20 @@ def inspect_flags(source):
                     return origin,field.get(W+'val','1')
             return None,None
         level = lookup('outlineLvl')[1]
-        heading = level in tuple('012345678') or any(
+        heading = level in tuple('012345678') or (level is None and any(
             re.match(r'^(heading|标题)\s*[1-9]$', n.get(W+'val',''), re.I)
-            for obj in chain.values() for n in obj.findall(W+'name'))
+            for obj in chain.values() for n in obj.findall(W+'name')))
         group = '表格' if table is not None else ('标题候选' if heading else '非标题')
-        values = {tag:lookup(tag) for tag in ('keepNext','keepLines','pageBreakBefore','widowControl')}
+        values = {tag:lookup(tag) for tag in MARKS+('widowControl',)}
         enabled = {tag for tag,(_,v) in values.items() if v in ('1','true','on')}
         keep = enabled & {'keepNext','keepLines'}
         direct = any(values[k][0]=='direct' for k in ('keepNext','keepLines'))
+        marks = sorted(enabled.intersection(MARKS))
+        if marks and group!='标题候选':
+            affected.append(i)
         for k in (group,'合计'):
             c = counts[k]
+            c['黑方块相关'] += bool(marks)
             c['段落'] += 1
             c['直接出现'] += direct
             c['任一开启'] += bool(keep)
@@ -62,5 +89,7 @@ def inspect_flags(source):
         if direct or enabled or heading:
             rows.append(dict(index=i,body_index=body_ids.get(p),table=tables.get(table),group=group,
                              text=''.join(n.text or '' for n in p.iter(W+'t'))[:50],
-                             properties=values,enabled=sorted(enabled)))
-    return dict(summary=counts,details=rows)
+                             properties=values,enabled=sorted(enabled),markers=marks))
+    return dict(summary=counts,details=rows,
+                marker_check=dict(count=len(affected),indices=affected,review_tables=uncertain,
+                                  clear=not affected and not uncertain))

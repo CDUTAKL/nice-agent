@@ -4,7 +4,7 @@ from pathlib import Path
 from collections import Counter
 from lxml import etree as ET
 import fitz, hashlib
-from guards import page_stats, reject, summary
+from guards import page_stats, reject, summary, release_check
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 def clean(t):
@@ -159,9 +159,13 @@ def main():
     ap.add_argument('baseline',type=Path)
     ap.add_argument('--word-pdf',type=Path)
     ap.add_argument('--body-start',type=int,default=10,help='First physical body page (1-based)')
+    ap.add_argument('--expected-pages',type=int,help='Required physical page count, independent of baseline')
+    ap.add_argument('--strict',action='store_true',help='Exit 2 for failure or 3 for unresolved review')
     ap.add_argument('--repair',action='store_true')
     ap.add_argument('--out',required=True,type=Path)
     args=ap.parse_args()
+    if args.expected_pages is not None and args.expected_pages<1:
+        ap.error('Invalid expected page count')
     if args.body_start<1:
         ap.error('Invalid body start')
     if (args.repair and args.word_pdf) or (not args.word_pdf and os.name!='nt'):
@@ -175,11 +179,17 @@ def main():
     base=read_pdf(args.baseline)
     ref=locate(base[0],keys)
     baseline_gaps=page_stats(args.baseline)
+    def sha(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    source_hash,baseline_hash=sha(src),sha(args.baseline)
     def inspect(pdf):
         current=read_pdf(pdf)
         data=compare(base,current,keys,ref)
         gaps=page_stats(pdf)
-        data.update(text_digest=hashlib.sha256(''.join(current[0]).encode()).hexdigest(),
+        data.update(baseline_sha256=baseline_hash, pdf_sha256=sha(pdf),
+                    page_text_diff=[i+1 for i in range(max(len(base[0]),len(current[0])))
+                                    if base[0][i:i+1]!=current[0][i:i+1]],
+                    text_digest=hashlib.sha256(''.join(current[0]).encode()).hexdigest(),
                     bottom_gaps_pt=gaps,extra_gaps=[i for i,(a,b) in enumerate(zip(baseline_gaps,gaps),1) if b-a>18],
                     reference_only_fonts=sorted(set(base[1])-set(current[1])))
         return data
@@ -193,25 +203,42 @@ def main():
         export(src,win,out/'word-layout.json')
     old=inspect(win)
     live=None if args.word_pdf else json.loads((out/'word-layout.json').read_text(encoding='utf8'))
+    def evaluate(info,live,document,flags):
+        info['docx_sha256']=sha(document)
+        if sha(src)!=source_hash or sha(args.baseline)!=baseline_hash:
+            raise RuntimeError('Source or baseline changed during verification')
+        info['marker_check']=flags['marker_check']
+        info['release']=release_check(info,live,info['marker_check'],args.expected_pages)
+    def finish(info):
+        gate=info['release']
+        print(gate['status'],*gate['failures'])
+        if args.strict:
+            return 2 if gate['failures'] else (3 if gate['review'] else 0)
+        return 0
+    evaluate(old,live,src,flags)
     report('before.json',old)
     (out/'review.txt').write_text(summary(old,live),encoding='utf-8-sig')
     print('Reference, Word, matched, moved, first [Mac page, Word page, paragraph, offset, text]:',
           old['target'],old['pages'],old['matched'],len(old['moved']),old['moved'][:1])
-    if old['moved']:
-        page,actual,*_=old['moved'][0]
+    if old['moved'] or old['page_text_diff']:
+        if old['moved']:
+            page,actual,*_=old['moved'][0]
+        else:
+            first=old['page_text_diff'][0]
+            page,actual=min(first,old['target']),min(first,old['pages'])
         for path,num,label in [(args.baseline,page,'mac'),(win,actual,'word')]:
             with fitz.open(path) as d:
                 for j in range(max(0,num-2),min(len(d),num+1)):
                     d[j].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(str(out/f'{label}-{j+1}.png'))
     if not args.repair:
-        return
+        return finish(old)
     changes={}
     history=[]
     attempts=0
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         doc=Path(tmp)/'trial.docx'
         pdf=doc.with_suffix('.pdf')
-        while (live['physical_pages']==old['pages'] and old['target']<=old['pages']<=old['target']+1 and old['moved'] and attempts<24 and
+        while (args.expected_pages in (None,old['target']) and live['physical_pages']==old['pages'] and old['target']<=old['pages']<=old['target']+1 and old['moved'] and attempts<24 and
                not old['size_changes'] and old['matched']>=0.9*max(len(ref),100)):
             page,actual,index,*_=old['moved'][0]
             if actual<=page or page<args.body_start:
@@ -231,6 +258,13 @@ def main():
                     reasons=reject(old,new,live,actual_layout)
                     history.append(dict(index=i,step=step,reasons=reasons))
                     if not reasons:
+                        next_flags=inspect_flags(doc)
+                        evaluate(new,actual_layout,doc,next_flags)
+                        if set(next_flags['marker_check']['indices'])-set(old['marker_check']['indices']):
+                            reasons.append('新增非标题段落分页标记')
+                        if not reasons:
+                            report('candidate-flags.json',next_flags)
+                    if not reasons:
                         live=actual_layout
                         old,changes,accepted=new,trial,True
                         shutil.copyfile(Path(tmp)/'layout.json',out/'candidate-layout.json')
@@ -245,5 +279,6 @@ def main():
                               released=[i for i,v in changes.items() if v=='release'],attempts=attempts,history=history))
     (out/'result.txt').write_text(('候选副本须人工复核' if changes else '未生成候选副本，保留原稿')+'\n'+summary(old,live),encoding='utf-8-sig')
     print('Candidate changes (paragraph:twips)',changes,'pages',old['pages'],'moved',len(old['moved']))
+    return finish(old)
 if __name__=='__main__':
-    main()
+    raise SystemExit(main())

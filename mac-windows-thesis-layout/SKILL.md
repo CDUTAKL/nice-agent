@@ -34,3 +34,8 @@ Windows 实机检查时打开 word-layout.json 查看实际物理页数、表格
 Windows.cmd 先输出 review.txt 和 before.json。选择 Y 后另建修订目录，读取 result.txt 和 after.json 的 history。release 表示试解除段中不分页，负数表示以 1/20 磅为单位的字距调整。段落位置使用从零开始的 body_index，与 pagination_flags.json 对应。只对显式 keepLines 的普通长段试解除，保留与下段同页的段落、继承的限制、表格和复杂对象。
 
 页底额外空白超过 18 磅只是一条复核线索。候选出现新的空白提示、正文归一化文本变化、目录变化、字体集合变化、拆表拆行或锚点指标恶化时放弃该候选。自动修订不负责更新域、补字体、改公式或缩图。始终检查原稿与候选的目录、参考文献首尾、跨页表格、图片及公式。存在候选并不代表交付验收通过。
+
+## 项目送审检查
+
+本项目要求仅各级标题保留段落左侧黑方块。这个要求属于项目约定，不能据此判定其他论文违反学校规定。检查 keepNext、keepLines、pageBreakBefore、suppressLineNumbers 四项，排除显式关闭及单独的孤行控制。按段去重，表内公式、题注、插图段及正文均纳入。以 marker_check.indices 对应 details.index 定位，markers 列出触发项。检查标题候选是否确为标题。表格样式存在无法静态判断的条件时查看 review_tables 并在 Word 中核实。禁止仅隐藏编辑标记或通过批量取消段落约束强行凑页。每次保存、刷新目录和修订后都须重新检查最终 DOCX。
+本项目在上述命令中加 --expected-pages 96 --strict。Windows.cmd 默认 96 页，可交互输入其他目标或在同目录的 target-pages.txt 写入正整数。对照 review.txt、before.json 和实机 word-layout.json。若尝试修订，再检查 result.txt、after.json 和 candidate-flags.json。检查 DOCX 与两份 PDF 的 SHA-256，确认同一稿件，Word 重排物理页数、导出页数与基准必须分别符合目标。先查 page_text_diff 和 moved，归一化文本差异需人工区分字体、页眉、目录和实际换行。页数不符即使没有正文偏移也判未通过。严格模式返回 2 表示未通过，3 表示待复核，0 仅代表自动检查通过，仍需逐页核对。离线比较无法代替实机验证。历史文档属性中的页数只作记录。

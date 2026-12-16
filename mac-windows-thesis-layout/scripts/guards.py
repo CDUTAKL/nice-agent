@@ -66,4 +66,43 @@ def summary(info, live):
         lines.append('Word 表格复核项（表序号、类型、跨度或行号）'+str(sorted(risks(live))))
         if live['physical_pages'] != info['pages']:
             lines.append('警告：Word 与 PDF 页数不同。')
+    if 'release' in info:
+        gate=info['release']
+        lines.insert(0,'跨平台分页检查　'+gate['status'])
+        lines += gate['failures'] + gate['review']
+        lines.append('逐页文本有差异的物理页 '+str(info['page_text_diff']))
+        lines.append('DOCX SHA-256 '+info['docx_sha256'])
     return '\n'.join(lines)
+
+
+def release_check(info,live,markers,expected=None):
+    """独立记录 Word、两份 PDF 与项目目标，防止只比较两个相同的错误页数。"""
+    target = expected if expected is not None else info['target']
+    failures, review = [], []
+    if markers['count']:
+        failures.append(f"非标题段落存在分页标记，共 {markers['count']} 段")
+    if markers['review_tables']:
+        review.append('需核查表格条件样式 '+str(markers['review_tables']))
+    if info['target']!=target or info['pages']!=target:
+        failures.append(f"要求 {target} 页，基准 {info['target']} 页，对照 {info['pages']} 页")
+    if live is None:
+        review.append('缺少 Windows 桌面 Word 实机报告')
+    else:
+        if live['physical_pages']!=target or live['physical_pages']!=info['pages']:
+            failures.append(f"Word 实际为 {live['physical_pages']} 页，需核对导出页数及目标页数")
+        if risks(live):
+            review.append('需复核跨页表格、拆行或合并单元格')
+    if info['size_changes']:
+        failures.append('纸张尺寸变化')
+    if info['moved']:
+        failures.append('首处可定位的文字偏移（基准页、对照页、正文段序号、字符位置、短句）'+str(info['moved'][0]))
+    if info['missing'] or info['matched'] < 100:
+        review.append('正文定位不足或存在缺失')
+    if info['extra_gaps']:
+        review.append('需检查新增页底空白')
+    if info.get('page_text_diff'):
+        review.append('归一化逐页文本存在差异，请核对目录、段落和公式')
+    if info.get('no_anchor_pages'):
+        review.append('部分基准页无唯一文字定位，需目测')
+    return dict(expected=target,failures=failures,review=review,
+                status='未通过' if failures else ('待复核' if review else '自动检查通过，仍需逐页复核'))

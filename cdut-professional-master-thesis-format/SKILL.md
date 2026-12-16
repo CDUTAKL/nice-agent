@@ -5,7 +5,6 @@ description: Audit, compare, repair, or verify Chengdu University of Technology 
 
 # CDUT Professional Master Thesis Format
 
-
 Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-professional-master-20230905.docx` is absent, locate the authorized original DOCX, verify its version and read its comments. Disclose if no original is available. Use the extracted rules and deterministic scripts before making formatting judgments.
 
 ## Select the mode
@@ -25,7 +24,7 @@ Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-
 5. Run:
 
    ```powershell
-   python scripts/audit_docx.py THESIS.docx --output-dir OUTPUT_DIR
+   python scripts/audit_docx.py THESIS.docx --output-dir OUTPUT_DIR --strict-markers --fail-on blocker
    ```
 
 6. Review blocker and major findings first.
@@ -93,3 +92,8 @@ Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-
 
 ## 段落分页属性复核
 检查 pagination_flags 的 summary 和 details（跨平台工具输出 pagination_flags.json）。区分直接设置、显式关闭和样式继承。检查 keepNext 连续绑定、keepLines 长段、pageBreakBefore 及 widowControl。按标题候选、非标题、表格定位，核对题注、公式、续表和目录实际分页。仅统计正文及表内段落的直接设置、段落样式链与文档默认值，不模拟表格条件样式或渲染器默认值。不得按标记数量认定违规或批量删除。
+
+## 项目送审检查
+
+本项目要求仅各级标题保留段落左侧黑方块。这个要求属于项目约定，不能据此判定其他论文违反学校规定。检查 keepNext、keepLines、pageBreakBefore、suppressLineNumbers 四项，排除显式关闭及单独的孤行控制。按段去重，表内公式、题注、插图段及正文均纳入。以 marker_check.indices 对应 details.index 定位，markers 列出触发项。检查标题候选是否确为标题。表格样式存在无法静态判断的条件时查看 review_tables 并在 Word 中核实。禁止仅隐藏编辑标记或通过批量取消段落约束强行凑页。每次保存、刷新目录和修订后都须重新检查最终 DOCX。
+本项目送审运行脚本时必须加 --strict-markers --fail-on blocker。非标题出现任一标记或表格样式待核时返回 2。未指定严格模式时仍在报告中提示。跨平台页数另用 mac-windows-thesis-layout 检查，未获 Windows 实页证据时标为待核验。

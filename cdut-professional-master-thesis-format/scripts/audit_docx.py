@@ -1204,10 +1204,10 @@ def markdown_report(report: dict[str, Any]) -> str:
     ]
     if "pagination_flags" in report:
         lines[-2:] = ["## 分页属性（人工复核）", "",
-            "|范围|段落|直接出现|与下段同页开启|段中不分页开启|同时开启|任一开启|",
-            "|---|---:|---:|---:|---:|---:|---:|"]
+            "|范围|段落|两项直接出现|与下段同页开启|段中不分页开启|同时开启|两项任一开启|段前分页|取消行号|四项去重|",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
         for group, stats in report["pagination_flags"]["summary"].items():
-            keys = ("段落","直接出现","keepNext","keepLines","同时开启","任一开启")
+            keys = ("段落","直接出现","keepNext","keepLines","同时开启","任一开启","pageBreakBefore","suppressLineNumbers","黑方块相关")
             lines.append("|" + group + "|" + "|".join(str(stats[k]) for k in keys) + "|")
         lines.extend(["", "关闭值不计入开启。按段落样式链及文档默认值解析，未模拟表格条件样式。请检查长段、图题和表格是否发生异常跨页。详见 JSON 的 pagination_flags。", "", "## 结论", ""])
     if counts.get("blocker", 0):
@@ -1382,6 +1382,8 @@ def parse_args() -> argparse.Namespace:
         default="none",
         help="Return exit code 2 when this severity or a higher severity is present",
     )
+    parser.add_argument("--strict-markers", action="store_true",
+                        help="Project rule: fail on non-heading pagination marks or unresolved table styles")
     return parser.parse_args()
 
 
@@ -1409,6 +1411,13 @@ def main() -> int:
     auditor = Auditor(source, rules)
     auditor.run()
     flags = inspect_flags(source)
+    markers = flags["marker_check"]
+    if not markers["clear"]:
+        auditor.add("PROJECT-MARKERS", "blocker" if args.strict_markers else "advisory",
+                    "项目排版偏好", "复核非标题段落的分页标记及表格条件样式。此项为项目约定。",
+                    "详见 pagination_flags.details 中的 markers",
+                    "非标题标记为零，表格样式无未决项",
+                    f"涉及 {markers['count']} 段，待核表格序号 {markers['review_tables']}", "manual")
 
     after = sha256(source)
     unchanged = before == after
@@ -1467,6 +1476,8 @@ def main() -> int:
         )
     )
 
+    if args.strict_markers and not markers["clear"]:
+        return 2
     if args.fail_on != "none":
         threshold = SEVERITY_ORDER[args.fail_on]
         if any(SEVERITY_ORDER[item.severity] <= threshold for item in auditor.findings):
