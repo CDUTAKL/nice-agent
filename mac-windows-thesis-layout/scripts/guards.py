@@ -31,6 +31,11 @@ def risks(report):
 
 def reject(old, new, before, after):
     reasons = []
+    for key in ('blank','moved','header_changes','missing_headers','toc_changes','toc_unmatched','low_tables','uncertain'):
+        if any(item not in old.get('paper',{}).get(key,[]) for item in new.get('paper',{}).get(key,[])):
+            reasons.append('新出现的分页差异 '+key)
+    if new.get('paper',{}).get('printed_sequence_changed') and not old.get('paper',{}).get('printed_sequence_changed'):
+        reasons.append('页脚编号顺序变化')
     if not old['target'] <= new['pages'] <= old['pages'] or new['size_changes']:
         reasons.append('页数或纸张异常')
     if after['physical_pages'] != new['pages']:
@@ -66,6 +71,14 @@ def summary(info, live):
         lines.append('Word 表格复核项（表序号、类型、跨度或行号）'+str(sorted(risks(live))))
         if live['physical_pages'] != info['pages']:
             lines.append('警告：Word 与 PDF 页数不同。')
+    if 'paper' in info:
+        delta=info['paper']
+        lines += ['基准与对照的全白物理页 '+str([delta['baseline_blank'],delta['blank']]),
+                  '图表公式印刷页变化（编号、原页、现页）'+str(delta['moved']),
+                  '目录项页码变化 '+str(delta['toc_changes']),
+                  '页底表题及所在物理页 '+str(delta['low_tables'])]
+        if delta['blank']:
+            lines.append('先核对分节、重新编号和奇偶页眉。全白页存在时暂停自动压缩段距。')
     if 'release' in info:
         gate=info['release']
         lines.insert(0,'跨平台分页检查　'+gate['status'])
@@ -79,6 +92,16 @@ def release_check(info,live,markers,expected=None):
     """独立记录 Word、两份 PDF 与项目目标，防止只比较两个相同的错误页数。"""
     target = expected if expected is not None else info['target']
     failures, review = [], []
+    paper=info.get('paper',{})
+    if paper.get('blank') or paper.get('baseline_blank'):
+        failures.append('存在全白物理页，请核实分节及页码重启')
+    if paper.get('printed_sequence_changed'):
+        review.append('页脚编号序列变化，请复核重新编号位置和页码识别')
+    for key,desc in [('moved','图表公式移页'),('uncertain','题注或公式定位不唯一'),
+                     ('low_tables','表题接近页末，检查是否拆表'),('header_changes','页眉变化'),
+                     ('missing_headers','缺失页脚定位'),('toc_changes','目录页码变化'),('toc_unmatched','目录项不匹配')]:
+        if paper.get(key):
+            review.append(desc+' '+str(paper[key]))
     if markers['count']:
         failures.append(f"非标题段落存在分页标记，共 {markers['count']} 段")
     if markers['review_tables']:

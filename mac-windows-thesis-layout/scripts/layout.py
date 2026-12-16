@@ -4,6 +4,7 @@ from pathlib import Path
 from collections import Counter
 from lxml import etree as ET
 import fitz, hashlib
+from printed_pages import scan_pdf, compare_pdf
 from guards import page_stats, reject, summary, release_check
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
@@ -179,12 +180,17 @@ def main():
     base=read_pdf(args.baseline)
     ref=locate(base[0],keys)
     baseline_gaps=page_stats(args.baseline)
+    base_scan=scan_pdf(args.baseline)
     def sha(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
     source_hash,baseline_hash=sha(src),sha(args.baseline)
     def inspect(pdf):
         current=read_pdf(pdf)
         data=compare(base,current,keys,ref)
+        current_scan=scan_pdf(pdf)
+        data['paper']=compare_pdf(base_scan,current_scan)
+        data['reference_map']=base_scan['records']
+        data['current_map']=current_scan['records']
         gaps=page_stats(pdf)
         data.update(baseline_sha256=baseline_hash, pdf_sha256=sha(pdf),
                     page_text_diff=[i+1 for i in range(max(len(base[0]),len(current[0])))
@@ -238,7 +244,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         doc=Path(tmp)/'trial.docx'
         pdf=doc.with_suffix('.pdf')
-        while (args.expected_pages in (None,old['target']) and live['physical_pages']==old['pages'] and old['target']<=old['pages']<=old['target']+1 and old['moved'] and attempts<24 and
+        while (not old["paper"]["blank"] and not old["paper"]["baseline_blank"] and
+               args.expected_pages in (None,old['target']) and live['physical_pages']==old['pages'] and old['target']<=old['pages']<=old['target']+1 and old['moved'] and attempts<24 and
                not old['size_changes'] and old['matched']>=0.9*max(len(ref),100)):
             page,actual,index,*_=old['moved'][0]
             if actual<=page or page<args.body_start:

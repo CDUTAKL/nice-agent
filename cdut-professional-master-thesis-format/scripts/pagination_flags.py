@@ -13,6 +13,8 @@ MARKS = ('keepNext','keepLines','pageBreakBefore','suppressLineNumbers')
 
 def inspect_flags(source):
     with zipfile.ZipFile(source) as archive:
+        settings = (ET.fromstring(archive.read('word/settings.xml'))
+                    if 'word/settings.xml' in archive.namelist() else ET.Element('settings'))
         body = ET.fromstring(archive.read('word/document.xml')).find(W+'body')
         styles = (ET.fromstring(archive.read('word/styles.xml'))
                   if 'word/styles.xml' in archive.namelist() else ET.Element('styles'))
@@ -90,6 +92,22 @@ def inspect_flags(source):
             rows.append(dict(index=i,body_index=body_ids.get(p),table=tables.get(table),group=group,
                              text=''.join(n.text or '' for n in p.iter(W+'t'))[:50],
                              properties=values,enabled=sorted(enabled),markers=marks))
-    return dict(summary=counts,details=rows,
+    # 重新编号与奇偶页眉组合存在平台差异，必须以实际导出页为准。
+    odd = settings.find(W+'evenAndOddHeaders')
+    math = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
+    font = settings.find(math+'mathPr/'+math+'mathFont')
+    restarts = []
+    for i,section in enumerate(body.iter(W+'sectPr'),1):
+        pg = section.find(W+'pgNumType')
+        if pg is None or pg.get(W+'start') is None:
+            continue
+        kind = section.find(W+'type')
+        restarts.append(dict(section=i, start=pg.get(W+'start'), format=pg.get(W+'fmt','decimal'),
+                             break_type=kind.get(W+'val') if kind is not None else 'nextPage'))
+    layout = dict(even_odd=odd is not None and odd.get(W+'val','1') in ('1','true','on'),
+                  numbering_restarts=restarts,
+                  math_font=font.get(math+'val') if font is not None else None,
+                  manual_breaks=sum(b.get(W+'type')=='page' for b in body.iter(W+'br')))
+    return dict(summary=counts,details=rows,layout=layout,
                 marker_check=dict(count=len(affected),indices=affected,review_tables=uncertain,
                                   clear=not affected and not uncertain))

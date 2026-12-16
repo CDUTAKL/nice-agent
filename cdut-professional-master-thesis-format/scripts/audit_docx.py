@@ -1210,6 +1210,13 @@ def markdown_report(report: dict[str, Any]) -> str:
             keys = ("段落","直接出现","keepNext","keepLines","同时开启","任一开启","pageBreakBefore","suppressLineNumbers","黑方块相关")
             lines.append("|" + group + "|" + "|".join(str(stats[k]) for k in keys) + "|")
         lines.extend(["", "关闭值不计入开启。按段落样式链及文档默认值解析，未模拟表格条件样式。请检查长段、图题和表格是否发生异常跨页。详见 JSON 的 pagination_flags。", "", "## 结论", ""])
+    if 'pdf' in report.get('pagination_flags',{}):
+        current = report['pagination_flags']['pdf']
+        lines[-2:] = ['', '## 导出分页', '',
+                      f"物理页数 {len(current['records'])}，全白页 {current['blank']}，已定位图表与公式编号 {len(current['objects'])} 个。"]
+        if 'pdf_compare' in report['pagination_flags']:
+            lines.append('与基准比较的结果见 JSON 中的 pdf_compare。页脚无法唯一定位时须人工复核。')
+        lines.extend(['','## 结论',''])
     if counts.get("blocker", 0):
         lines.append("存在阻断性结构或页面问题，当前不宜进入提交阶段。")
     elif counts.get("major", 0):
@@ -1384,7 +1391,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--strict-markers", action="store_true",
                         help="Project rule: fail on non-heading pagination marks or unresolved table styles")
-    return parser.parse_args()
+    parser.add_argument('--pdf', type=Path, help='当前 Word 或 WPS 导出文件')
+    parser.add_argument('--reference-pdf', type=Path, help='可选的同稿基准 PDF')
+    args = parser.parse_args()
+    if args.reference_pdf and not args.pdf:
+        parser.error('--reference-pdf 需要同时提供 --pdf')
+    return args
 
 
 def main() -> int:
@@ -1411,6 +1423,26 @@ def main() -> int:
     auditor = Auditor(source, rules)
     auditor.run()
     flags = inspect_flags(source)
+    if args.pdf:
+        from printed_pages import scan_pdf, compare_pdf
+        rendered = scan_pdf(args.pdf)
+        flags['pdf'] = rendered
+        flags['pdf_sha256'] = sha256(args.pdf)
+        def finding(key, observed, level='advisory'):
+            auditor.add('PROJECT-PDF-'+key, level, '导出分页', '按物理页及页脚分别核实分页。',
+                        '详见 pagination_flags.pdf 与 pdf_compare', '无异常或差异', str(observed), 'manual')
+        if rendered['blank']:
+            finding('BLANK', rendered['blank'], 'blocker')
+        if args.reference_pdf:
+            flags['reference_sha256'] = sha256(args.reference_pdf)
+            delta = compare_pdf(scan_pdf(args.reference_pdf),rendered)
+            flags['pdf_compare'] = delta
+            if delta['physical_count'] != delta['reference_count']:
+                finding('COUNT', [delta['reference_count'],delta['physical_count']], 'blocker')
+            for key in ('baseline_blank','printed_sequence_changed','moved','low_tables','header_changes',
+                        'uncertain','missing_headers','toc_changes','toc_unmatched'):
+                if delta[key]:
+                    finding(key.upper(),delta[key])
     markers = flags["marker_check"]
     if not markers["clear"]:
         auditor.add("PROJECT-MARKERS", "blocker" if args.strict_markers else "advisory",

@@ -86,3 +86,41 @@ def test_page_gate_requires_live_word_and_checks_count():
     assert release_check(dict(info,moved=[[10,11,20,2,'正文']]),live,markers,96)['failures']
     assert release_check(info,live,dict(markers,count=1),96)['failures']
     assert release_check(info,live,dict(markers,review_tables=[1]),96)['review']
+
+
+def test_blank_and_printed_alignment(tmp_path):
+    # 对照版插入白页，同时把公式提前。比较物理页会误认为公式没有移动。
+    def sample(name, blank, formula):
+        path=tmp_path/name
+        with fitz.open() as d:
+            if blank:
+                d.new_page()
+            for n in [1,2]:
+                page=d.new_page()
+                page.insert_text((291,790),str(n))
+                if n==formula:
+                    page.insert_text((486,120),'(3-6)')
+            d.save(path)
+        return scan_pdf(path)
+    a=sample('ref.pdf',False,2)
+    b=sample('word.pdf',True,1)
+    delta=compare_pdf(a,b)
+    assert delta['blank']==[1]
+    assert not delta['printed_sequence_changed']
+    assert delta['moved']==[['式3-6','2','1']]
+    assert not compare_pdf(a,a)['moved']
+
+
+def test_vector_page_is_not_blank(tmp_path):
+    path=tmp_path/'drawing.pdf'
+    with fitz.open() as d:
+        d.new_page().draw_line((50,50),(100,100))
+        d.save(path)
+    assert scan_pdf(path)['blank']==[]
+
+
+def test_blank_gate_even_when_counts_match():
+    info=dict(target=96,pages=96,size_changes=[],matched=120,missing=[],moved=[],extra_gaps=[],
+              paper={'blank':[10]})
+    verdict=release_check(info,dict(physical_pages=96,tables=[]),dict(count=0,review_tables=[]),96)
+    assert verdict['failures']

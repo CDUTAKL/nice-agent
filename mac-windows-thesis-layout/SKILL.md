@@ -39,3 +39,9 @@ Windows.cmd 先输出 review.txt 和 before.json。选择 Y 后另建修订目�
 
 本项目要求仅各级标题保留段落左侧黑方块。这个要求属于项目约定，不能据此判定其他论文违反学校规定。检查 keepNext、keepLines、pageBreakBefore、suppressLineNumbers 四项，排除显式关闭及单独的孤行控制。按段去重，表内公式、题注、插图段及正文均纳入。以 marker_check.indices 对应 details.index 定位，markers 列出触发项。检查标题候选是否确为标题。表格样式存在无法静态判断的条件时查看 review_tables 并在 Word 中核实。禁止仅隐藏编辑标记或通过批量取消段落约束强行凑页。每次保存、刷新目录和修订后都须重新检查最终 DOCX。
 本项目在上述命令中加 --expected-pages 96 --strict。Windows.cmd 默认 96 页，可交互输入其他目标或在同目录的 target-pages.txt 写入正整数。对照 review.txt、before.json 和实机 word-layout.json。若尝试修订，再检查 result.txt、after.json 和 candidate-flags.json。检查 DOCX 与两份 PDF 的 SHA-256，确认同一稿件，Word 重排物理页数、导出页数与基准必须分别符合目标。先查 page_text_diff 和 moved，归一化文本差异需人工区分字体、页眉、目录和实际换行。页数不符即使没有正文偏移也判未通过。严格模式返回 2 表示未通过，3 表示待复核，0 仅代表自动检查通过，仍需逐页核对。离线比较无法代替实机验证。历史文档属性中的页数只作记录。
+
+### 区分补白与正文重排
+
+1. `before.json` 的 `reference_map` 与 `current_map` 列出每张物理页的页脚和页眉。`paper` 按印刷页码核对图表、公式与目录，另列全白物理页。扫描页与纯矢量页需看实际渲染。目录项、页脚或题注提取不唯一时人工复核。
+2. 先看 `pagination_flags.json` 的 `layout`。目录结束且正文章节重新从 1 编号时，检查上一节末页奇偶性、分节类型和章标题段前分页。发现全白页便暂停自动压缩，先解决分节。若用连续分节加显式分页，须核实第一章页脚、目录链接、章首页和下一页的页眉。禁止把某份论文的起始页码直接套用到其他文件。
+3. 区分物理页偏移与印刷页变化。核对公式引导句、表题与表尾，结合 Word 实机表格范围判断跨页。仅比较 PDF 不能替代在 Windows 端重排。对照同一 DOCX 的哈希和两端导出结果，复查数学字体与图片尺寸。

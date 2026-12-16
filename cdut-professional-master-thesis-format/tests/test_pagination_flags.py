@@ -55,3 +55,21 @@ def test_table_style_needs_review(tmp_path):
     d.save(file)
     check=inspect_flags(file)['marker_check']
     assert not check['clear'] and check['review_tables']==[1]
+
+
+def test_section_restart_and_explicit_break_are_separate(tmp_path):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    d = Document()
+    d.settings.odd_and_even_pages_header_footer = True
+    d.add_page_break()
+    num = OxmlElement('w:pgNumType')
+    num.set(qn('w:start'), '0')
+    d.sections[-1]._sectPr.append(num)
+    f = tmp_path/'restart.docx'
+    d.save(f)
+    check = inspect_flags(f)
+    assert check['layout']['even_odd']
+    assert check['layout']['numbering_restarts'][0]['start']=='0'
+    assert check['layout']['manual_breaks']==1
+    assert check['marker_check']['count']==0
