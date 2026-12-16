@@ -1,0 +1,65 @@
+"""只读检查正文与表内段落。解析段落样式链，显式关闭优先于继承。"""
+import re
+import zipfile
+from collections import Counter
+from lxml import etree as ET
+
+W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+
+
+def inspect_flags(source):
+    with zipfile.ZipFile(source) as archive:
+        body = ET.fromstring(archive.read('word/document.xml')).find(W+'body')
+        styles = (ET.fromstring(archive.read('word/styles.xml'))
+                  if 'word/styles.xml' in archive.namelist() else ET.Element('styles'))
+    by_id = {s.get(W+'styleId'): s for s in styles.findall(W+'style')
+             if s.get(W+'type') == 'paragraph'}
+    default = next((i for i,s in by_id.items() if s.get(W+'default') in ('1','true','on')), None)
+    defaults = styles.find(W+'docDefaults/'+W+'pPrDefault')
+    tables = {t:i for i,t in enumerate(body.iter(W+'tbl'),1)}
+    counts = {k:Counter() for k in ('标题候选','非标题','表格','合计')}
+    rows = []
+    for i,p in enumerate(body.iter(W+'p'),1):
+        if any(a.tag in (W+'txbxContent',W+'del') for a in p.iterancestors()):
+            continue
+        table = next(p.iterancestors(W+'tbl'),None)
+        sid = p.find(W+'pPr/'+W+'pStyle')
+        key = default if sid is None else sid.get(W+'val')
+        chain = {'direct':p}
+        while key in by_id and 'style:'+key not in chain:
+            style = by_id[key]
+            chain['style:'+key] = style
+            parent = style.find(W+'basedOn')
+            key = parent.get(W+'val') if parent is not None else None
+        if defaults is not None:
+            chain['defaults'] = defaults
+        def lookup(tag):
+            for origin,obj in chain.items():
+                field = obj.find(W+'pPr/'+W+tag)
+                if field is not None:
+                    return origin,field.get(W+'val','1')
+            return None,None
+        level = lookup('outlineLvl')[1]
+        heading = level in tuple('012345678') or any(
+            re.match(r'^(heading|标题)\s*[1-9]$', n.get(W+'val',''), re.I)
+            for obj in chain.values() for n in obj.findall(W+'name'))
+        group = '表格' if table is not None else ('标题候选' if heading else '非标题')
+        values = {tag:lookup(tag) for tag in ('keepNext','keepLines','pageBreakBefore','widowControl')}
+        enabled = {tag for tag,(_,v) in values.items() if v in ('1','true','on')}
+        keep = enabled & {'keepNext','keepLines'}
+        direct = any(values[k][0]=='direct' for k in ('keepNext','keepLines'))
+        for k in (group,'合计'):
+            c = counts[k]
+            c['段落'] += 1
+            c['直接出现'] += direct
+            c['任一开启'] += bool(keep)
+            c['同时开启'] += len(keep)==2
+            for tag,(origin,val) in values.items():
+                c[tag] += tag in enabled
+                c[tag+'直接关闭'] += origin=='direct' and val in ('0','false','off')
+                c[tag+'继承开启'] += origin!='direct' and tag in enabled
+        if direct or enabled:
+            rows.append(dict(index=i,table=tables.get(table),group=group,
+                             text=''.join(n.text or '' for n in p.iter(W+'t'))[:50],
+                             properties=values,enabled=sorted(enabled)))
+    return dict(summary=counts,details=rows)

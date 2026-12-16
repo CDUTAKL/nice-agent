@@ -90,3 +90,6 @@ Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-
 - `scripts/safe_repair.py`: copy-only allowlisted repair with JSON change log.
 - `tests/fixture_manifest.json`: privacy and provenance declaration for regression fixtures; do not describe schema-faithful synthetic fields as real anonymized samples.
 - `tests/`: synthetic, non-identifying regression fixtures and unit tests for citation locations, continuation tables, formulas, and multi-run Word/Zotero/EndNote fields.
+
+## 段落分页属性复核
+检查 pagination_flags 的 summary 和 details（跨平台工具输出 pagination_flags.json）。区分直接设置、显式关闭和样式继承。检查 keepNext 连续绑定、keepLines 长段、pageBreakBefore 及 widowControl。按标题候选、非标题、表格定位，核对题注、公式、续表和目录实际分页。仅统计正文及表内段落的直接设置、段落样式链与文档默认值，不模拟表格条件样式或渲染器默认值。不得按标记数量认定违规或批量删除。

@@ -21,6 +21,7 @@ from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
+from pagination_flags import inspect_flags
 from citation_audit import audit_citations
 from crossref_audit import audit_crossrefs, caption_kind, _is_equation_target
 
@@ -1201,6 +1202,14 @@ def markdown_report(report: dict[str, Any]) -> str:
         "## 结论",
         "",
     ]
+    if "pagination_flags" in report:
+        lines[-2:] = ["## 分页属性（人工复核）", "",
+            "|范围|段落|直接出现|与下段同页开启|段中不分页开启|同时开启|任一开启|",
+            "|---|---:|---:|---:|---:|---:|---:|"]
+        for group, stats in report["pagination_flags"]["summary"].items():
+            keys = ("段落","直接出现","keepNext","keepLines","同时开启","任一开启")
+            lines.append("|" + group + "|" + "|".join(str(stats[k]) for k in keys) + "|")
+        lines.extend(["", "关闭值不计入开启。按段落样式链及文档默认值解析，未模拟表格条件样式。请检查长段、图题和表格是否发生异常跨页。详见 JSON 的 pagination_flags。", "", "## 结论", ""])
     if counts.get("blocker", 0):
         lines.append("存在阻断性结构或页面问题，当前不宜进入提交阶段。")
     elif counts.get("major", 0):
@@ -1399,6 +1408,7 @@ def main() -> int:
 
     auditor = Auditor(source, rules)
     auditor.run()
+    flags = inspect_flags(source)
 
     after = sha256(source)
     unchanged = before == after
@@ -1431,6 +1441,7 @@ def main() -> int:
             "findings": len(auditor.findings),
             "findings_by_severity": dict(severity_counts),
         },
+        "pagination_flags": flags,
         "stats": auditor.stats,
         "findings": [asdict(item) for item in auditor.findings],
         "manual_gates": rules["manual_gates"],

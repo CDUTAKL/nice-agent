@@ -52,7 +52,33 @@ def compare(base, current, keys, ref):
                 no_anchor_pages=sorted(set(range(1,len(base[0])+1))-set(ref.values())),
                 page_offsets=[len(t) for t in current[0]])
 
-def export(src,dest):
+def word_pagination(doc):
+    """使用 Word 的物理页号。末端退一字符，排除段末或单元格结束标记。"""
+    def pages(r):
+        return [doc.Range(pos,pos).Information(3)
+                for pos in (r.Start,max(r.Start,r.End-1))]
+    tables = []
+    for i in range(1,doc.Tables.Count+1):
+        t = doc.Tables.Item(i)
+        start,end = pages(t.Range)
+        row = dict(table=i,start=start,end=end,split_rows=[])
+        if start != end:
+            try:
+                for j in range(1,t.Rows.Count+1):
+                    a,b = pages(t.Rows.Item(j).Range)
+                    if a != b:
+                        row['split_rows'].append([j,a,b])
+            except Exception as exc:
+                # 纵向合并等情况可能禁止 Word 逐行访问，明确标记，不能当作通过。
+                row['manual_review'] = str(exc)
+        tables.append(row)
+    toc = []
+    for i in range(1,doc.TablesOfContents.Count+1):
+        toc.append(doc.TablesOfContents.Item(i).Range.Text.splitlines())
+    return dict(physical_pages=doc.ComputeStatistics(2),tables=tables,toc=toc)
+
+
+def export(src,dest,layout_report=None):
     from win32com.client import DispatchEx
     app=DispatchEx('Word.Application')
     links=None
@@ -66,6 +92,8 @@ def export(src,dest):
         doc=app.Documents.Open(str(src.resolve()),ReadOnly=True,AddToRecentFiles=False,
                                ConfirmConversions=False,Visible=False)
         doc.Repaginate()
+        if layout_report is not None:
+            layout_report.write_text(json.dumps(word_pagination(doc),ensure_ascii=False,indent=2),encoding='utf8')
         doc.ExportAsFixedFormat(str(dest.resolve()),17,OpenAfterExport=False)
     finally:
         try:
@@ -89,7 +117,7 @@ def patch(src,dest,changes):
                 any(c.tag not in (W+'pPr',W+'r') for c in p) or
                 any(c.tag not in (W+'rPr',W+'t') for r in runs for c in r) or
                 any(p.find('.//'+W+t) is not None for t in
-                    ('sectPr','pageBreakBefore','numPr','outlineLvl','keepNext','rStyle','vertAlign')) or
+                    ('sectPr','pageBreakBefore','numPr','outlineLvl','keepNext','keepLines','rStyle','vertAlign')) or
                 any(n.get(W+'val') not in ('Normal','正文','a','1body') for n in p.iter(W+'pStyle'))):
                 return False
             for r in runs:
@@ -127,9 +155,11 @@ def main():
         return compare(base,read_pdf(pdf),keys,ref)
     def report(name,obj):
         (out/name).write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding='utf8')
+    from pagination_flags import inspect_flags
+    report('pagination_flags.json',inspect_flags(src))
     win=args.word_pdf or out/'word-before.pdf'
     if not args.word_pdf:
-        export(src,win)
+        export(src,win,out/'word-layout.json')
     old=inspect(win)
     report('before.json',old)
     print('Reference, Word, matched, moved, first [Mac page, Word page, paragraph, offset, text]:',
@@ -161,13 +191,14 @@ def main():
                         continue
                     attempts+=1
                     pdf.unlink(missing_ok=True)
-                    export(doc,pdf)
+                    export(doc,pdf,Path(tmp)/'layout.json')
                     new=inspect(pdf)
                     moved=lambda v:{(row[2],row[3]) for row in v['moved']}
                     if (old['target']<=new['pages']<=old['pages'] and not new['size_changes']
                         and set(map(tuple,new['missing']))<=set(map(tuple,old['missing']))
                         and moved(new)<moved(old)):
                         old,changes,accepted=new,trial,True
+                        shutil.copyfile(Path(tmp)/'layout.json',out/'candidate-layout.json')
                         shutil.copyfile(doc,out/'candidate.docx')
                         shutil.copyfile(pdf,out/'candidate.pdf')
                         break

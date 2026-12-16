@@ -22,3 +22,9 @@ py -3.12 scripts/layout.py "送审稿.docx" "Mac基准.pdf" --repair --out 修�
 
 ## 验收
 锚点按正文汉字及字母数字匹配，页眉页脚被裁去，图片、公式及无锚点页不能靠此判定。逐页检查 no_anchor_pages、missing、表格续页、公式编号、图题、最后一行与页脚。调用 cdut-professional-master-thesis-format 审核副本，复核变动段落是否符合学校要求。若更新目录及域，另存后重新导出再比对。报告页数、首处偏移、未解决项与 Word 版本，仍有问题时标记候选稿。禁止单靠页数判为一致。不要把论文传到 GitHub。
+
+## 段落分页属性复核
+检查 pagination_flags 的 summary 和 details（跨平台工具输出 pagination_flags.json）。区分直接设置、显式关闭和样式继承。检查 keepNext 连续绑定、keepLines 长段、pageBreakBefore 及 widowControl。按标题候选、非标题、表格定位，核对题注、公式、续表和目录实际分页。仅统计正文及表内段落的直接设置、段落样式链与文档默认值，不模拟表格条件样式或渲染器默认值。不得按标记数量认定违规或批量删除。
+
+## Word 实际分页
+Windows 实机检查时打开 word-layout.json 查看实际物理页数、表格起止页、跨页行和目录原文。将目录所列页码与正文印刷页码逐项比对。合并行无法读取时查 manual_review。若生成候选稿，另查 candidate-layout.json，对照两份报告检查拆表、公式、题注及目录。离线 PDF 模式不生成 Word 实机报告。其他软件渲染结果不得当成 Word 验收结果。

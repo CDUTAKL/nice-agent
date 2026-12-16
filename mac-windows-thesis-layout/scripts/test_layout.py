@@ -19,3 +19,18 @@ class TestPages(unittest.TestCase):
             self.assertEqual(read_pdf(f)[0],['text123'])
 if __name__=='__main__':
     unittest.main()
+
+def test_word_report():
+    from types import SimpleNamespace as Obj
+    def collection(*items):
+        return Obj(Count=len(items), Item=lambda i:items[i-1])
+    def span(start,end):
+        return Obj(Range=Obj(Start=start,End=end))
+    t=span(0,20)
+    t.Rows=collection(span(0,10),span(10,15),span(15,20))
+    doc=Obj(Tables=collection(t),TablesOfContents=collection(Obj(Range=Obj(Text='标题\t1\r'))),
+            Range=lambda a,b:Obj(Information=lambda code:1+int(a>=10)+int(a>=12)),
+            ComputeStatistics=lambda code:3)
+    data=word_pagination(doc)
+    assert data['tables'][0]['split_rows']==[[2,2,3]]
+    assert data['toc']==[['标题\t1']]
