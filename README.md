@@ -1,5 +1,7 @@
 # nice-agent
 
+[四库统一版本清单](VERSIONS.md) · [EVCS 主仓库（私有）](https://github.com/CDUTAKL/EVCS-StationGraph-EventResidual/tree/main)
+
 成都理工大学专业学位硕士论文格式审计与定稿门禁工具。
 
 仓库包含两部分：
