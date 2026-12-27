@@ -6,12 +6,12 @@
     "max_reference_number": 999,
     "max_range_span": 100,
     "citation_position": "superscript",
-    "position_severity": "minor",
+    "position_severity": "advisory",
     "first_citation_starts_at": 1,
     "circled_numeric_supported": "①–㊿",
     "circled_range_dash": "–",
     "circled_range_dash_codepoint": "U+2013",
-    "range_dash_severity": "minor"
+    "range_dash_severity": "advisory"
   },
   "author_year": {
     "year_pattern": "(?:19|20)\\d{2}[a-z]?",

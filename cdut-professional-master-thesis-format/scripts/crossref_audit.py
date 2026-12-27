@@ -67,18 +67,57 @@ def _label(kind: str, chapter: int, sequence: int) -> str:
     return f"{kind}{chapter}-{sequence}"
 
 
+def _is_centered(paragraph: Paragraph) -> bool:
+    """只读取居中证据。start/end 等逻辑对齐在部分 python-docx 版本中没有枚举值。"""
+    node = paragraph._p
+    style = paragraph.style
+    seen: set[str] = set()
+    while node is not None:
+        alignment = node.find(qn("w:pPr") + "/" + qn("w:jc"))
+        if alignment is not None:
+            return alignment.get(qn("w:val")) == "center"
+        if style is None or style.style_id in seen:
+            break
+        seen.add(style.style_id)
+        node = style._element
+        style = style.base_style
+    return False
+
+
+def _next_to_object(paragraph: Paragraph, kind: str) -> bool:
+    """图题在图下、表题在表上。跨过书签等标记，但不能跨越另一段正文。"""
+    neighbor = paragraph._p
+    markers = {qn("w:" + stem + edge) for stem in ("bookmark", "commentRange") for edge in ("Start", "End")}
+    while True:
+        neighbor = neighbor.getprevious() if kind == "图" else neighbor.getnext()
+        if neighbor is None:
+            return False
+        if neighbor.tag not in markers:
+            break
+    if kind == "表":
+        return neighbor.tag == qn("w:tbl")
+    return neighbor.tag == qn("w:p") and any(
+        neighbor.find(".//" + qn(name)) is not None for name in ("w:drawing", "w:pict")
+    )
+
+
 def _is_caption(paragraph: Paragraph, text: str, match: re.Match[str]) -> bool:
-    """区分编号开头的说明段与题注。不能只凭段首编号改变正文格式。"""
+    """先判断编号指向题注还是正文，再交给排版检查器核对标点与间隔。"""
     if text[:match.start()].strip() not in {"", "续", "续上"}:
         return False
     tail = text[match.end():]
     style = (paragraph.style.name or "").casefold()
     if "caption" in style or "题注" in style or re.search(r"\bSEQ\b", paragraph._p.xml, re.I):
         return True
-    if re.search(r"[。；;！？!?]", tail) or re.match(r"\s*(?:中[，,]|所示|显示|表明|给出|列出|展示|可见|[（(][a-zA-Z][）)])", tail):
+    if not tail.strip() or re.match(
+        r"\s*(?:中(?:[，,、的所给可显列]|\s|$)|的|所示|显示|表明|给出|列出|展示|说明|"
+        r"可见|反映|可以看出|是|为|(?:与|及|和|、|至)\s*[图表]\s*\d|[（(][a-zA-Z][）)])", tail
+    ):
         return False
-    # 同时保留格式有误但居中的题注，供后续样式审查。
-    return (tail[:1].isspace() or paragraph.alignment == 1) and bool(tail.strip())
+    # 居中或紧靠对应图表的题注，即便末尾误带句号也要保留。
+    if _is_centered(paragraph) or _next_to_object(paragraph, match.group("kind")):
+        return True
+    return tail[:1].isspace() and not re.search(r"[。；;！？!?]", tail)
 
 
 def caption_kind(paragraph: Paragraph, text: str) -> str | None:

@@ -5,6 +5,12 @@ description: Audit, compare, repair, or verify Chengdu University of Technology 
 
 # CDUT Professional Master Thesis Format
 
+## 0.5.0 核对流程
+
+先读 [证据来源、双模板验证及修订开关](references/verification.md)。学校明确要求、建议与经验预警、模板示例、项目偏好分开报告。默认只读。自动执行结果与 Word 人工验收分列。
+
+公开包不附带学校模板或批注库。优先通过 `--template` 或 `CDUT_TEMPLATE` 指定已授权的本地原件。
+
 Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-professional-master-20230905.docx` is absent, locate the authorized original DOCX, verify its version and read its comments. Disclose if no original is available. Use the extracted rules and deterministic scripts before making formatting judgments.
 
 ## Select the mode
@@ -24,7 +30,7 @@ Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-
 5. Run:
 
    ```powershell
-   python scripts/audit_docx.py THESIS.docx --output-dir OUTPUT_DIR --strict-markers --fail-on blocker
+   python scripts/audit_docx.py THESIS.docx --output-dir OUTPUT_DIR --fail-on blocker
    ```
 
 6. Review blocker and major findings first.
@@ -39,7 +45,7 @@ Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-
 3. Inventory bookmarks plus REF/PAGEREF fields. A missing bookmark or visible “reference source not found” is a release blocker.
 4. Parse Word, Zotero, EndNote, and CSL fields at field level with `scripts/field_parser.py`; retain field code, cached result, item identifiers, citation keys, titles, authors, years, and parse status.
 5. Recognize bracketed and circled superscript numeric citations. Circled ①–㊿ are mapped to reference numbers 1–50.
-6. Require U+2013 EN DASH (`–`) inside circled-number ranges. Flag U+002D (`-`) because it sits visually below circled numerals. Repair same-run and adjacent cross-run ranges only when the dash and both circled endpoints are superscript; isolate the dash and set 50% horizontal scale to protect pagination.
+6. Treat superscript placement and circled-range typography as project preferences. Use explicit repair switches only for verified citations. When explicitly enabled, check same-run and adjacent cross-run ranges. Change only a confirmed superscript citation. Review tensor dimensions, intervals and circled steps separately.
 7. Use `scripts/metadata_verify.py` in offline mode by default. `--online` sends reference metadata to Crossref and requires explicit privacy approval.
 
 ## Safe repair and release workflow
@@ -96,11 +102,11 @@ Use the 2023-09-05 school template as the formatting authority. If `assets/cdut-
 ## 项目送审检查
 
 本项目要求仅各级标题保留段落左侧黑方块。这个要求属于项目约定，不能据此判定其他论文违反学校规定。检查 keepNext、keepLines、pageBreakBefore、suppressLineNumbers 四项，排除显式关闭及单独的孤行控制。按段去重，表内公式、题注、插图段及正文均纳入。以 marker_check.indices 对应 details.index 定位，markers 列出触发项。检查标题候选是否确为标题。表格样式存在无法静态判断的条件时查看 review_tables 并在 Word 中核实。禁止仅隐藏编辑标记或通过批量取消段落约束强行凑页。每次保存、刷新目录和修订后都须重新检查最终 DOCX。
-本项目送审运行脚本时必须加 --strict-markers --fail-on blocker。非标题出现任一标记或表格样式待核时返回 2。未指定严格模式时仍在报告中提示。跨平台页数另用 mac-windows-thesis-layout 检查，未获 Windows 实页证据时标为待核验。
+项目明确要求严格分页时才使用 `--strict-markers --fail-on blocker`。这属于项目偏好。未指定时只提示。跨平台页数另用 mac-windows-thesis-layout 检查，未获 Windows 实页证据时标为待核验。
 
 ### 按导出结果核查分页
 
-在原有审计命令上增加 `--strict-markers --pdf word.pdf --reference-pdf mac.pdf`。PDF 比较需安装 PyMuPDF 1.24 以上版本。仅有 DOCX 时查看 JSON 的 `pagination_flags.layout`，核对奇偶页眉、分节重编号、手动分页和公式默认字体。静态配置不能证明实际页数或实际替代字体。
+在原有审计命令上增加 `--pdf word.pdf --reference-pdf mac.pdf`。PDF 比较需安装 PyMuPDF 1.24 以上版本。仅有 DOCX 时查看 JSON 的 `pagination_flags.layout`，核对奇偶页眉、分节重编号、手动分页和公式默认字体。静态配置不能证明实际页数或实际替代字体。
 
 先核对全白物理页，再按实际页脚复核目录、页眉、图表和公式。电子送审稿的空白页或两端页数不一致记为阻断，双面印刷留白按项目另行确认。若页脚缺失、目录拆行、编号重复或表题靠近页末，须对照画面与原表。检查人工分页符前后两页、题注和首行是否同页。禁止为消除黑方块而关闭所有标题的分页控制。
 

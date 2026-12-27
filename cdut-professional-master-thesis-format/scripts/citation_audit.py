@@ -136,13 +136,97 @@ def run_superscript(run: Any) -> bool | None:
     return None
 
 
+def _visible_runs(paragraph: Paragraph) -> list[Any]:
+    # paragraph.runs 在某些版本里不含超链接中的文字，直接用它定位会偏移。
+    if not hasattr(paragraph, "iter_inner_content"):
+        return paragraph.runs
+    return [
+        run for chunk in paragraph.iter_inner_content()
+        for run in (chunk.runs if hasattr(chunk, "runs") else [chunk])
+    ]
+
+
+def _citation_field_ranges(paragraph: Paragraph) -> list[tuple[int, int]]:
+    """按结果在本段中的实际坐标保护 Word、Zotero 或 EndNote 的真引文。"""
+    if paragraph._p.find(".//" + qn("w:fldChar")) is None:
+        return []
+    cursor = 0
+    instructions: list[list[str]] = []
+    starts: list[int | None] = []
+    ranges = []
+    for run in _visible_runs(paragraph):
+        for elem in run._r:
+            if elem.tag == qn("w:instrText") and instructions:
+                instructions[-1].append(elem.text or "")
+            elif elem.tag == qn("w:fldChar"):
+                mark = elem.get(qn("w:fldCharType"))
+                if mark == "begin":
+                    instructions.append([])
+                    starts.append(None)
+                elif mark == "separate" and instructions:
+                    if re.search(r"\b(?:CITATION|CSL_CITATION|EN\.CITE)\b",
+                                 "".join(instructions[-1]), re.I):
+                        starts[-1] = cursor
+                elif mark == "end" and instructions:
+                    instructions.pop()
+                    start = starts.pop()
+                    if start is not None:
+                        ranges.append((start, cursor))
+        cursor += len(run.text)
+    return ranges if cursor == len(paragraph.text) else []
+
+
+_DATA_PREFIX = re.compile(
+    r"(?:张量|大小|维度|尺寸|形状|向量|矩阵|数组|索引|下标|窗口(?:长度|宽度)?|序列|区间|范围|"
+    r"取值|定义域|值域|置信区间|坐标|取值域|\b(?:shape|dimensions?|tensor|matrix|"
+    r"vector|interval|range|window|bounds|indices|array|size|domain))"
+    r"\s*(?:为|是|取|在|从|设为|设置为|表示为|\bis|\bof)?\s*[:：]?\s*$", re.I
+)
+_CITATION_PREFIX = re.compile(r"(?:文献|引用|引文|参考|\brefs?\.?|\breferences?)\s*[:：]?\s*$", re.I)
+
+
+def _exclude_reason(
+    text: str, match: re.Match[str], position: str, fields: list[tuple[int, int]],
+) -> str | None:
+    """仅使用紧邻候选的语境。相同段内的数学量和引文必须分别处理。"""
+    prefix = text[max(0, match.start() - 48):match.start()]
+    if _CITATION_PREFIX.search(prefix) or any(
+        start <= match.start() and match.end() <= end for start, end in fields
+    ):
+        return None
+    circled = match.group()[0] in CIRCLED_VALUES
+    if circled and re.search(r"(?:步骤|工序|序号|编号)\s*[:：]?\s*$", prefix):
+        return "明确标作步骤或编号的圈号"
+    if position in {"superscript", "mixed"}:
+        return None
+    if circled:
+        return "普通圈号，未识别到上标、引文域或引用提示词"
+    raw = match.group().translate(FULLWIDTH_DIGITS)
+    sequence = bool(re.search("[,，、;；]", raw))
+    # 数据区间含零很常见。若为明确的文献 [0,1]，仍交给原有解析器提示错误。
+    if sequence and re.search(r"(?<!\d)0(?!\d)", raw):
+        return "含零的数值序列"
+    if re.search(r"[=＝∈∉⊆⊂≈≔≤≥]\s*$", prefix):
+        return "数学表达式右侧"
+    if _DATA_PREFIX.search(prefix) and (sequence or re.search(r"[-–—－]", raw)):
+        return "区间或张量等数值语境"
+    if re.search(r"(?:索引|下标)\s*[:：]?\s*$", prefix):
+        return "明确标作索引或下标"
+    if re.search(r"(?<![A-Za-z0-9_])[A-Za-z]$", prefix) and (
+        sequence or re.match(r"\s*[=＝≈≤≥]", text[match.end():])
+    ):
+        return "单字母变量的下标"
+    return None
+
+
 def citation_position(paragraph: Paragraph, start: int, end: int) -> str:
     cursor = 0
     states: list[bool | None] = []
-    reconstructed = "".join(run.text for run in paragraph.runs)
+    runs = _visible_runs(paragraph)
+    reconstructed = "".join(run.text for run in runs)
     if reconstructed != paragraph.text:
         return "unknown"
-    for run in paragraph.runs:
+    for run in runs:
         run_start = cursor
         run_end = cursor + len(run.text)
         cursor = run_end
@@ -706,49 +790,35 @@ def audit_citations(
     cluster_errors: list[dict[str, Any]] = []
     duplicate_clusters: list[dict[str, Any]] = []
 
+    exclusions: list[dict[str, str]] = []
+
     def scan_paragraph(paragraph: Paragraph, location: str, source_kind: str) -> None:
         text = paragraph.text
-        for match in numeric_pattern.finditer(text):
-            numbers, errors = expand_numeric_cluster(match.group(1), rules["numeric"])
+        # 方括号和圈码按实际出现次序合并，避免同段混排时凭空产生首引顺序异常。
+        candidates = list(numeric_pattern.finditer(text)) + list(CIRCLED_CLUSTER_RE.finditer(text))
+        fields = _citation_field_ranges(paragraph) if candidates else []
+        for match in sorted(candidates, key=lambda m: m.start()):
+            position = citation_position(paragraph, match.start(), match.end())
+            reason = _exclude_reason(text, match, position, fields)
+            if reason:
+                exclusions.append({"location": location, "raw": match.group(), "reason": reason})
+                continue
+            if match.re is CIRCLED_CLUSTER_RE:
+                numbers, errors = expand_circled_cluster(match.group())
+            else:
+                numbers, errors = expand_numeric_cluster(match.group(1), rules["numeric"])
             if not numbers:
                 continue
-            position = citation_position(paragraph, match.start(), match.end())
             occurrences.append(
-                CitationOccurrence(
-                    "numeric",
-                    match.group(0),
-                    numbers,
-                    location,
-                    source_kind,
-                    position,
-                )
+                CitationOccurrence("numeric", match.group(), numbers, location, source_kind, position)
             )
             if errors:
                 cluster_errors.append(
-                    {"location": location, "raw": match.group(0), "tokens": errors}
+                    {"location": location, "raw": match.group(), "tokens": errors}
                 )
             if len(numbers) != len(set(numbers)):
                 duplicate_clusters.append(
-                    {"location": location, "raw": match.group(0), "numbers": numbers}
-                )
-        for match in CIRCLED_CLUSTER_RE.finditer(text):
-            numbers, errors = expand_circled_cluster(match.group(0))
-            if not numbers:
-                continue
-            position = citation_position(paragraph, match.start(), match.end())
-            occurrences.append(
-                CitationOccurrence(
-                    "numeric",
-                    match.group(0),
-                    numbers,
-                    location,
-                    source_kind,
-                    position,
-                )
-            )
-            if errors:
-                cluster_errors.append(
-                    {"location": location, "raw": match.group(0), "tokens": errors}
+                    {"location": location, "raw": match.group(), "numbers": numbers}
                 )
         for author, year, raw in author_year_candidates(text, year_pattern):
             author_key = canonical_author(author)
@@ -807,6 +877,10 @@ def audit_citations(
 
     for footnote_id, text in footnote_texts(source):
         for match in numeric_pattern.finditer(text):
+            reason = _exclude_reason(text, match, "unknown", [])
+            if reason:
+                exclusions.append({"location": f"脚注 {footnote_id}", "raw": match.group(), "reason": reason})
+                continue
             numbers, errors = expand_numeric_cluster(match.group(1), rules["numeric"])
             if numbers:
                 occurrences.append(
@@ -870,12 +944,12 @@ def audit_citations(
     for item in wrong_circled_dashes:
         add(
             "CIT-RANGE-WRONG-HYPHEN",
-            rules["numeric"].get("range_dash_severity", "minor"),
-            "圈码连续引用使用了位置偏低的 ASCII 连字符，应改用半字线。",
+            "advisory",
+            "项目排版建议：圈码范围可使用半字线，是否调整需结合实际版面。",
             item.location,
             "①–③（U+2013）",
             item.raw + "（U+002D）",
-            "safe",
+            "review",
         )
 
     occurrence_systems = sorted({item.system for item in occurrences})
@@ -938,12 +1012,12 @@ def audit_citations(
     if position_issues:
         add(
             "CIT-POSITION",
-            rules["numeric"]["position_severity"],
-            "数字引用标记未全部以上标形式呈现，或格式无法确定。",
+            "advisory",
+            "数字引用未全部以上标呈现或格式无法确定，请按所选引文样式复核。",
             "正文/图表/表格",
             rules["numeric"]["citation_position"],
             position_issues,
-            "safe",
+            "review",
         )
 
     cited_author_keys: set[tuple[str, str]] = set()
@@ -1055,6 +1129,7 @@ def audit_citations(
         "field_details": field_details,
         "citation_counts_by_source": dict(source_counts),
         "citations": [asdict(item) for item in occurrences],
+        "context_exclusions": exclusions,
         "references": [asdict(item) for item in references],
         "mapping": {
             "missing_numeric_references": missing_numbers,
