@@ -5,7 +5,9 @@ description: Audit, compare, repair, or verify Chengdu University of Technology 
 
 # CDUT Professional Master Thesis Format
 
-## 0.5.0 核对流程
+## 0.6.0 核对流程
+
+核对公式和表格时先读取 [十项检查与复核边界](references/verification.md)。提供同稿 PDF 时使用 `--pdf`，分别核对结构与墨迹。分开记录公式本体、编号、主表号及分表。保留待复核项，不按经验阈值自动调整格式。
 
 先读 [证据来源、双模板验证及修订开关](references/verification.md)。学校明确要求、建议与经验预警、模板示例、项目偏好分开报告。默认只读。自动执行结果与 Word 人工验收分列。
 

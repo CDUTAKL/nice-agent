@@ -119,6 +119,28 @@ def _table(page,nxt,top,spec):
     return dict(status=status,last_row=tail)
 
 
+def _ink_band(pix, mask, scale, lower_neighbor):
+    """仅在正文截界处排除与算式明显分离、触底的下一行短残片。原始边界另存。"""
+    width = pix.stride
+    rows = [mask[i:i+width] for i in range(0, len(mask), width)]
+    dark = [i for i, row in enumerate(rows) if 1 in row]
+    if not dark:
+        return None
+    first, last = dark[0], dark[-1]
+    trimmed = False
+    if lower_neighbor and last >= len(rows)-2:
+        for above, below in reversed(list(zip(dark, dark[1:]))):
+            if (last-below+1)/scale > 5:
+                break
+            if (below-above-1)/scale >= 5.5 and (above-first+1)/scale >= 7:
+                last, trimmed = above, True
+                break
+    xs = [x for x, col in enumerate(zip(*rows[first:last+1])) if any(col)]
+    spaces = [round((v-u-1)/scale, 2) for u,v in zip(xs, xs[1:]) if (v-u-1)/scale >= 10]
+    return ((pix.y+first)/scale, (pix.y+last+1)/scale,
+            (pix.x+(xs[0]+xs[-1]+1)/2)/scale, spaces, trimmed)
+
+
 def _equation(p, page, key, top):
     # 用右侧编号确定纵向中心。去掉编号本身、上下正文与页眉页脚。
     numbers=[b for b,t,_ in page['lines'] if abs(b[1]-top)<1.5 and
@@ -172,11 +194,13 @@ def _equation(p, page, key, top):
     pix=p.get_pixmap(matrix=fitz.Matrix(scale,scale),clip=clip,colorspace=fitz.csGRAY,alpha=False,annots=False)
     pixels=pix.samples
     mask=pixels.translate(bytes([1]*200+[0]*56))
-    first,last=mask.find(b'\1'),mask.rfind(b'\1')
-    if first<0:
+    band=_ink_band(pix,mask,scale,hi<center+46 and clip.y1>=hi-.1)
+    if not band:
         return dict(status='unresolved',risks=['绘制区域全白'])
-    start=(pix.y+first//pix.stride)/scale
-    end=(pix.y+last//pix.stride+1)/scale
+    start,end,middle,spaces,trimmed=band
+    raw_end=d
+    if trimmed:
+        d=end
     risks=[]
     for gap,where in [(start-b,'上'),(d-end,'下')]:
         if gap>2.6:
@@ -187,7 +211,9 @@ def _equation(p, page, key, top):
                   if a-2<=s['bbox'][0]<right and start-1<=(s['bbox'][1]+s['bbox'][3])/2<=end+1})
     return dict(status='review' if risks else 'measured',height_pt=round(end-start,2),
                 ink_pt=[round(start,2),round(end,2)],draw_pt=[round(b,2),round(d,2)],
-                fonts=names,risks=risks)
+                fonts=names,risks=risks,neighbor_trimmed=trimmed,raw_draw_bottom_pt=round(raw_end,2),
+                number_right_pt=round(u,3),ink_center_from_page_pt=round(middle-page['width']/2,2),
+                wide_gaps_pt=spaces)
 
 
 def scan_render(path,scan,source):
@@ -228,6 +254,10 @@ def scan_render(path,scan,source):
                 spec=source['objects'].get(key,{})
                 if key.startswith('式'):
                     row=_equation(doc[num-1],cur,key,top)
+                    if prev and top<135:
+                        tail=sorted((b[1],b[0],t) for b,t,_ in prev['lines']
+                                    if prev['height']-160<b[1]<prev['height']-65 and CJK.search(t))
+                        row['previous_page_tail']=''.join(t for _,_,t in tail)[-90:]
                 elif key.startswith('表'):
                     row=_table(cur,nxt,top,spec)
                 else:
@@ -239,6 +269,13 @@ def scan_render(path,scan,source):
                     last_fig=top
                 result[key]=dict(loc,**row)
             prev,cur=cur,nxt
+    probe=dict(objects=result,fonts=fonts,formula_scope='右侧带章序编号的独立公式，未含行内公式')
+    recount(probe)
+    return probe
+
+
+def recount(probe):
+    result=probe['objects']
     counts={k:Counter(v['status'] for key,v in result.items() if key.startswith(k)) for k in '图表式'}
     issues=[]
     for key,row in result.items():
@@ -246,8 +283,7 @@ def scan_render(path,scan,source):
             issues.append([key,row['status']])
         if row.get('last_row') in ('next_page','unresolved'):
             issues.append([key,'tail_'+row['last_row']])
-    return dict(objects=result,counts=counts,fonts=fonts,issues=issues,
-                formula_scope='右侧带章序编号的独立公式，未含行内公式')
+    probe.update(counts=counts,issues=issues)
 
 
 def compare_render(base,current):

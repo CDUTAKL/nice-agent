@@ -4,7 +4,7 @@ import re
 from docx.oxml import parse_xml
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
-from lxml import etree as E
+from table_checks import border_evidence
 
 import audit_docx as au
 
@@ -102,45 +102,9 @@ def check_toc(p, loc, note):
 
 
 def check_borders(table, loc, note):
-    """按物理边位置区分外框、内横线。未解析的条件样式不得推断为合格。"""
-    rows = table._tbl.findall(W + "tr")
-    seen = set()
-    edges = set()
-
-    def inspect(borders, row=None):
-        if borders is None:
-            return
-        for edge in borders:
-            if not isinstance(edge.tag, str) or edge.get(W + "val") in {"nil", "none"}:
-                continue
-            side = E.QName(edge).localname
-            vertical = side in {"left", "right", "start", "end", "insideV"}
-            if not vertical and side not in {"top", "bottom", "insideH"}:
-                continue
-            outer = ((side == "top" and row in {None, 0}) or
-                     (side == "bottom" and row in {None, len(rows)-1}))
-            if outer:
-                edges.add(side)
-            label = side if row is None else f"第{row+1}行 {side}"
-            if vertical:
-                if "vertical" not in seen:
-                    note(24, loc, "表格样式建议", "优先三线表", "含竖线，结合用途确认")
-                    seen.add("vertical")
-                continue
-            expected = "12" if outer else "4"
-            raw = edge.get(W + "sz")
-            key = (label, raw, expected)
-            if raw != expected and key not in seen:
-                seen.add(key)
-                note(24, loc, label + " 线宽（磅）", int(expected)/8,
-                     int(raw)/8 if raw and raw.isdecimal() else "待核")
-
-    inspect(table._tbl.tblPr.find(W + "tblBorders"))
-    for index, row in enumerate(rows):
-        for cell in row.findall(W + "tc"):
-            inspect(cell.find(W + "tcPr/" + W + "tcBorders"), index)
-    if not {"top", "bottom"} <= edges:
-        note(24, loc, "表格外框", "核对上下边框", "直接设置不完整，另核表格样式")
+    """通用检查与模板批注 24 共用同一份网格边界判定。"""
+    for finding in border_evidence(table, loc)["findings"]:
+        note(24, loc, finding["message"], finding["expected"], finding["actual"])
 
 
 def check_footnotes(doc, archive, check, note):
