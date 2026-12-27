@@ -106,8 +106,21 @@ def _objects(body):
             if shapes:
                 objects[key] = dict(sizes_pt=[[round(int(s.get(a,'0'))/12700,2) for a in ('cx','cy')]
                                               for s in shapes])
-        elif key.startswith('表') and i+1<len(nodes) and nodes[i+1].tag==W+'tbl':
-            rows = nodes[i+1].findall(W+'tr')
+        elif key.startswith('表'):
+            # 分表共用主表号，首行取第一块，末行取最后一块。
+            from table_groups import is_subtitle
+            from equation_checks import is_equation_table
+            j=i+1
+            rows=[]
+            while j<len(nodes):
+                has_sub=nodes[j].tag==W+'p' and is_subtitle(_text(nodes[j]))
+                if rows and not has_sub:
+                    break
+                j+=int(has_sub)
+                if j>=len(nodes) or nodes[j].tag!=W+'tbl' or is_equation_table(nodes[j]):
+                    break
+                rows.extend(nodes[j].findall(W+'tr'))
+                j+=1
             if rows:
                 def cells(row):
                     return [_text(c) for c in row.findall(W+'tc') if _text(c)]

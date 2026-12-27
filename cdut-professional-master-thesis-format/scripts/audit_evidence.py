@@ -20,6 +20,8 @@ def report_stem(source):
 def basis(code, severity):
     if code in {'PROJECT-MARKERS','CIT-POSITION','CIT-RANGE-WRONG-HYPHEN'}:
         return PREFERENCE
+    if severity == 'advisory' and code.startswith(('TABLE-', 'FORMULA-')):
+        return RECOMMENDED
     if code.startswith(('FORMULA-LINE','PROJECT-','TABLE-CROSSPAGE','TABLE-HEADER-REPEAT',
                         'XREF-TARGET-UNMENTIONED','XREF-EQUATION-CONTEXT')):
         return RECOMMENDED
@@ -131,3 +133,37 @@ def write_reports(reports, inputs):
                 os.replace(tmp,path)
             finally:
                 tmp.unlink(missing_ok=True)
+
+
+def object_summary(report):
+    """不同表体可共享一个表号。同一条证据可出现在通用检查、学校批注、实页复核中。"""
+    stats = report.get('stats', {})
+    formulas = stats.get('formulas') or []
+    tables = stats.get('table_audit') or {}
+    if not formulas and not tables:
+        return []
+    render = report.get('pagination_flags', {}).get('render', {})
+    pages = render.get('table_pages', {})
+    groups = tables.get('groups', {})
+    split = [k for k, r in groups.items() if len(r['indices']) > 1]
+    locations = sum(f.get('body_column') is not None and f.get('number_column') is not None
+                    and f['body_column'] != f['number_column'] for f in formulas)
+    gaps = [len((f.get('math') or {}).get('gap_candidates', [])) for f in formulas]
+    lines = ['## 公式和表格复核', '',
+             f"- 独立公式 {len(formulas)} 式，其中原生数学公式 {sum(f.get('type')=='omml' for f in formulas)} 式，本体与编号分列 {locations} 式。",
+             f"- 函数间隙候选共 {sum(gaps)} 处，涉及 {sum(bool(n) for n in gaps)} 式。"
+             "行距按本体和编号分别核对。中格偏移量以表格中心为基准。",
+             f"- 数据表共 {len(tables.get('tables', []))} 个表体，绑定 {len(groups)} 个主表号。多个表体共用表号的有 "
+             + ('、'.join(split) if split else '0 组') + '。']
+    leaders = sum(f.get('leader') == 'unconfirmed' for f in formulas)
+    if leaders:
+        lines.append(f'- {leaders} 式未识别编号前的点引线。模板示例与批注不同，不自动增补。')
+    if render:
+        review = render.get('display_review', {})
+        lines.extend([f"- 实页定位 {review.get('measured', 0)} 式，引导语跨页候选 "
+                      + ('、'.join(review.get('leads', [])) or '0 处') + '。实际墨迹中心以纸面中心为基准，须另核版心。',
+                      f"- 整组表体在同页定位 {sum(r['status']=='same_page' for r in pages.values())} 组，"
+                      f"表后间距可测 {sum(r.get('gap',{}).get('status')=='measured' for r in pages.values())} 组。"])
+    else:
+        lines.append('- 未核对同稿 PDF。字形裁切、视觉间距、换行和跨页均待确认。')
+    return lines + ['- 同一位置的结构、批注和实页记录相互补充，不能相加作为错误数。详见 JSON 的 stats.formulas、stats.table_audit 和 pagination_flags.render。', '']

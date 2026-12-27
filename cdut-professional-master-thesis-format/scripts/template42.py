@@ -7,6 +7,8 @@ from docx.shared import Pt
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 import school_details as sd
+from equation_checks import is_equation_table, leader_hint, table_displays
+from table_groups import build_groups, TITLE_PUNCT
 from word_properties import protected_blocks
 import audit_docx as au
 
@@ -87,6 +89,8 @@ def inspect(src,pdf=None,output=None,*,template_path=None):
         raise ValueError('学校模板只用于核对，不能作为修复对象')
     changes=[]
     doc=Document(src)
+    groups, subtitles=build_groups(doc)
+    no_leader=[]
     guarded=(sd.field_paragraphs(doc) | protected_blocks(doc.element.body)) if output else set()
     for row in data.values():
         row['定位']=[]
@@ -108,7 +112,7 @@ def inspect(src,pdf=None,output=None,*,template_path=None):
         if k in (4,10) and not re.fullmatch(r'[0-9]{4}年(?:0?[1-9]|1[0-2])月',au.normalized(t)):
             note(k,n,'日期','用阿拉伯数字填写年月','占位符或年月格式待核')
         if k==17 and sd.english_spacing(t):note(k,n,'英文标点后空格','半角空格','疑似缺失')
-        if tag in (24,29) and not re.match(r'^[图表]\s*\d+[-－—]\d+(?:　|  )(?=\S)[^。，；：！？、,;:!?]+(?<!\.)$',t):
+        if tag in (24,29) and ((tag==24 and TITLE_PUNCT.search(t)) or not re.match(r'^[图表]\s*\d+[-－—]\d+(?:　|  )(?=\S)[^。，；：！？、,;:!?]+(?<!\.)$',t)):
             note(k,n,'编号空格或标点','1 汉字空格或 2 半角空格，题名无标点','复核')
         if tag in (20,21,27,31) and re.match(r'^(第\s*\d+\s*章|\d+\.)',t):
             pat=r'^第\s*\d+\s*章(?:　|  )\S' if k==20 else r'^\d+(?:\.\d+)+ \S'
@@ -239,6 +243,9 @@ def inspect(src,pdf=None,output=None,*,template_path=None):
             sec=6
             if start is None:
                 start=p._p
+        if p._p in subtitles:
+            located(24, f'段{i}分表题')
+            continue
         tag=role(p,i,last if sec<6 or last==29 else back,sec)
         if tag=='subfigure':
             located(32,f'段{i}')
@@ -247,6 +254,8 @@ def inspect(src,pdf=None,output=None,*,template_path=None):
             continue
         if tag=='formula':
             located(28,f'段{i}')
+            if re.search(r'[（(]\d+-\d+[）)]\s*$',p.text) and leader_hint(p)=='unconfirmed':
+                no_leader.append(f'段{i}')
             continue
         if tag is not None:
             label=f'段{i}'
@@ -270,14 +279,26 @@ def inspect(src,pdf=None,output=None,*,template_path=None):
     for i,tbl in enumerate(doc.tables,1):
         if tbl._tbl not in tables:
             continue
-        if tbl._tbl.xpath('.//m:oMath') and re.search(r'[（(]\d+-\d+[）)]$', ''.join(tbl._tbl.xpath('.//w:t/text()')).strip()):
-            located(28,f'表对象{i}')
+        if is_equation_table(tbl):
+            for display in table_displays(tbl,i):
+                located(28,display.location)
+                label=display.number_paragraph
+                if label is not None and leader_hint(label)=='unconfirmed':
+                    no_leader.append(display.location)
             continue
         for j,el in enumerate(tbl._tbl.xpath('./w:tr/w:tc/w:p'),1):
             p=Paragraph(el,tbl)
             if p.text.strip() and not au.is_formula_paragraph(p):
                 check(p,f'表对象{i}段{j}','cell',editable=tbl._tbl not in guarded)
         sd.check_borders(tbl,f'表对象{i}',note)
+    if no_leader:
+        note(28,no_leader[0],"点引线待核","批注使用点引线，示例以空白分隔，不自动插入",
+             dict(count=len(no_leader),locations=no_leader))
+    for label, spec in groups.items():
+        if spec["next_kind"] == "body":
+            located(25,label+"后")
+            if spec["no_gap"]:
+                note(25,label+"后","间隔待核","批注空一行，示例直接接正文","未见额外段距")
     with zipfile.ZipFile(src) as z:
         sd.check_footnotes(doc,z,check,note)
         sd.check_footers(doc,z,data,note)

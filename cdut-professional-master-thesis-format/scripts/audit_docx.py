@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import os
 import audit_evidence as evidence
+import table_checks
+from table_groups import build_groups
 from school22 import index as school_index
 import hashlib
 import json
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from lxml import etree as ET
+import equation_checks as equations
 from word_properties import (
     style_chain, effective_para_value, indent_chars, iter_content_paragraphs,
     is_toc_entry, is_protected_run, value as property_value, body_paragraphs,
@@ -217,10 +220,7 @@ def row_text(row: Any) -> tuple[str, ...]:
 
 
 def first_row_repeats(table: Table) -> bool:
-    if not table.rows:
-        return False
-    tr_pr = table.rows[0]._tr.trPr
-    return tr_pr is not None and tr_pr.find(qn("w:tblHeader")) is not None
+    return table_checks.first_row_repeats(table)
 
 
 class Auditor:
@@ -231,6 +231,7 @@ class Auditor:
         self.checks = 0
         self.stats: dict[str, Any] = {}
         self.doc = Document(str(source))
+        self.table_groups, self.subtitles = build_groups(self.doc)
         self.page_tolerance = rules["tolerance"]["page_cm"]
         self.pt_tolerance = rules["tolerance"]["paragraph_pt"]
         self.line_tolerance = rules["tolerance"]["line_multiple"]
@@ -609,6 +610,9 @@ class Auditor:
             if toc_candidate or is_toc_entry(paragraph):
                 continue
 
+            if node in self.subtitles:
+                counts["table_subtitle"] += 1
+                continue
             if is_formula_paragraph(paragraph):
                 continue
             if re.match(r"^第\s*1\s*章", text):
@@ -644,70 +648,38 @@ class Auditor:
         current_chapter: int | None = None
         formula_stats: list[dict[str, Any]] = []
         numbers_by_chapter: dict[int, list[int]] = {}
-        formula_paragraphs: list[tuple[str, Paragraph]] = []
+        displays: list[equations.Display] = []
         body_paragraph = 0
         table_index = 0
+        offsets = {}
         for block in iter_block_items(self.doc):
             if isinstance(block, Paragraph):
                 body_paragraph += 1
-                formula_paragraphs.append((f"段落 {body_paragraph}", block))
+                displays.append(equations.Display(block, f"段落 {body_paragraph}"))
                 continue
             table_index += 1
-            seen_cells: set[Any] = set()
-            for row_index, row in enumerate(block.rows, start=1):
-                row_paragraphs: list[tuple[int, int, Paragraph]] = []
-                for column_index, cell in enumerate(row.cells, start=1):
-                    if cell._tc in seen_cells:
-                        continue
-                    seen_cells.add(cell._tc)
-                    for paragraph_index, paragraph in enumerate(
-                        cell.paragraphs, start=1
-                    ):
-                        row_paragraphs.append(
-                            (column_index, paragraph_index, paragraph)
-                        )
-                # 参数配置列也可能使用独立数学对象。仅当本行其余单元格为空时，
-                # 才将未编号的数学对象视作单独一行的公式，继续检查缺号。
-                numbered = []
-                for item in row_paragraphs:
-                    para = item[2]
-                    content = para.text.strip()
-                    match = number_re.search(content)
-                    if match and _is_equation_target(para, content, match):
-                        numbered.append(item)
-                selected = numbered or [
-                    item for item in row_paragraphs
-                    if ("<m:oMathPara" in item[2]._p.xml or "<w:object" in item[2]._p.xml)
-                    and not any(p.text.strip() for col, _, p in row_paragraphs if col != item[0])
-                ]
-                for column_index, paragraph_index, paragraph in selected:
-                    formula_paragraphs.append(
-                        (
-                            f"表格 {table_index} 第{row_index}行第{column_index}列"
-                            f"段落{paragraph_index}",
-                            paragraph,
-                        )
-                    )
+            displays.extend(equations.table_displays(block, table_index))
 
-        for index, (location, paragraph) in enumerate(formula_paragraphs, start=1):
-            text = paragraph.text.strip()
+        for index, display in enumerate(displays, start=1):
+            paragraph, location = display.body, display.location
+            number_p = display.number_paragraph or paragraph
+            text = number_p.text.strip()
             style_name = (paragraph.style.name or "").casefold()
             toc_entry = is_toc_entry(paragraph) or style_name.startswith(("toc","目录"))
             if toc_entry:
                 continue
             chapter_match = re.match(r"^第\s*(\d+)\s*章(?:\s|$)", text)
-            if chapter_match and not toc_entry:
+            if chapter_match and display.table_index is None:
                 current_chapter = int(chapter_match.group(1))
 
-            xml = paragraph._p.xml
-            has_math_para = "<m:oMathPara" in xml
-            has_math = "<m:oMath" in xml
-            has_object = "<w:object" in xml
+            has_math_para = bool(paragraph._p.xpath('.//m:oMathPara'))
+            has_math = has_math_para or bool(paragraph._p.xpath('.//m:oMath'))
+            has_object = equations.has_formula_object(paragraph._p)
             number_match = number_re.search(text)
-            if number_match and not _is_equation_target(paragraph, text, number_match):
+            if number_match and not _is_equation_target(number_p, text, number_match):
                 number_match = None
-            is_display_formula = bool(has_math_para or has_object or number_match)
-            if not is_display_formula:
+            if not (display.table_index or has_math_para or has_object or number_match
+                    or (has_math and not text)):
                 continue
 
             kind = (
@@ -747,116 +719,103 @@ class Auditor:
                     "FORMULA-NUMBER",
                     "minor",
                     "公式",
-                    "独立公式未检测到按章编号。",
-                    loc,
+                    "独立公式未检测到按章编号或缺少括号。",
+                    display.number_location or loc,
                     "段尾 (章号-序号)",
-                    "未找到",
+                    preview(text) if display.number_paragraph is not None else "未找到",
                     "review",
                 )
 
-            alignment = effective_para_value(paragraph, "alignment")
-            right_tabs = paragraph._p.xpath(
-                "./w:pPr/w:tabs/w:tab[@w:val='right']"
-            )
-            self.check_value(
-                alignment == WD_ALIGN_PARAGRAPH.RIGHT or bool(right_tabs),
-                "FORMULA-NUMBER-ALIGN",
-                "major",
-                "公式",
-                "公式编号未通过右对齐段落或右对齐制表位定位。",
-                loc,
-                "公式编号右端对齐",
-                str(alignment) if alignment is not None else "无显式对齐",
-                "review",
-            )
-
-            raw_spacing = None
-            line_rule = None
-            if paragraph._p.pPr is not None and paragraph._p.pPr.spacing is not None:
-                spacing = paragraph._p.pPr.spacing
-                raw_spacing = spacing.get(qn("w:line"))
-                line_rule = spacing.get(qn("w:lineRule"))
-            if raw_spacing is not None and line_rule in {"atLeast", "exact"}:
-                actual_pt = int(raw_spacing) / 20
+            number_location = display.number_location or (location if number_match else None)
+            if number_match:
+                alignment = effective_para_value(number_p, "alignment")
+                right_tabs = (list(equations.active_right_tabs(number_p))
+                              if number_p._p.xpath('.//w:r/w:tab') else [])
                 self.check_value(
-                    actual_pt >= rule["minimum_line_spacing_pt"],
-                    "FORMULA-LINE",
-                    "advisory",
-                    "公式",
-                    "批注建议可用最小值 18 磅。请按实际导出检查公式上下标有无裁切。",
-                    loc,
-                    f">={rule['minimum_line_spacing_pt']} pt",
-                    f"{actual_pt:g} pt ({line_rule})",
-                    "review",
-                )
-            else:
-                self.add(
-                    "FORMULA-LINE-REVIEW",
-                    "advisory",
-                    "公式",
-                    "无法从段落 XML 确认至少 18 pt 行距，需检查公式是否完整显示。",
-                    loc,
-                    f">={rule['minimum_line_spacing_pt']} pt",
-                    {"line": raw_spacing, "line_rule": line_rule},
-                    "review",
+                    alignment == WD_ALIGN_PARAGRAPH.RIGHT or bool(right_tabs),
+                    "FORMULA-NUMBER-ALIGN", "major", "公式",
+                    "公式编号未通过右对齐段落或右对齐制表位定位。",
+                    number_location, "公式编号右端对齐",
+                    str(alignment) if alignment is not None else "无显式对齐", "review",
                 )
 
-            actual_latin_fonts = {
-                font
-                for run in paragraph.runs
-                if re.search(r"[A-Za-z0-9]", run.text)
-                and (font := effective_run_font(run, paragraph, "latin"))
-            }
-            if actual_latin_fonts:
-                self.check_value(
-                    all(
-                        font_matches(font, rule["latin_font"])
-                        for font in actual_latin_fonts
-                    ),
-                    "FORMULA-LATIN-FONT",
-                    "minor",
-                    "公式",
-                    "文本公式中的字母或数字未统一使用 Times New Roman。",
-                    loc,
-                    rule["latin_font"],
-                    sorted(actual_latin_fonts),
-                    "safe",
-                )
-
-            nonblack_runs = []
-            allowed_colors = {
-                value.casefold() for value in rule["allowed_text_colors"]
-            }
-            for run in paragraph.runs:
-                rgb = run.font.color.rgb
-                if rgb is None:
-                    continue
-                value = str(rgb)
-                if value.casefold() not in allowed_colors:
-                    nonblack_runs.append(
-                        {"text": preview(run.text, 12), "color": value}
+            # 三格布局中，中格行距直接决定公式可见性，右格行距仅影响编号。
+            # 同一段中同时存放公式和编号时只查一次。
+            parts = [(paragraph, location, "算式")]
+            if number_p is not paragraph:
+                parts.append((number_p, number_location, "编号"))
+            for p, part_loc, label in parts:
+                setting = equations.spacing(p)
+                raw, line_rule = setting["line"], setting["line_rule"]
+                if raw is not None and raw.lstrip("-").isdecimal() and line_rule in {"atLeast", "exact"}:
+                    actual_pt = int(raw) / 20
+                    self.check_value(
+                        actual_pt >= rule["minimum_line_spacing_pt"], "FORMULA-LINE", "advisory", "公式",
+                        f"{label}行距低于模板建议值，请按导出件核对可见性。",
+                        part_loc, f">={rule['minimum_line_spacing_pt']} pt",
+                        f"{actual_pt:g} pt ({line_rule})", "review",
                     )
-            if nonblack_runs:
-                self.add(
-                    "FORMULA-COLOR",
-                    "minor",
-                    "公式",
-                    "公式中存在非黑色字符，可能是编辑痕迹。",
-                    loc,
-                    rule["allowed_text_colors"],
-                    nonblack_runs,
-                    "safe",
-                )
+                else:
+                    self.add(
+                        "FORMULA-LINE-REVIEW", "advisory", "公式",
+                        f"{label}未确认最小行距，请核对导出件是否完整显示。",
+                        part_loc, f">={rule['minimum_line_spacing_pt']} pt", setting, "review",
+                    )
+                # 普通文字与数字使用西文字体规则，数学编辑器内部的字体单独记录。
+                fonts = {
+                    font for run in p.runs if re.search(r"[A-Za-z0-9]", run.text)
+                    and (font := effective_run_font(run, p, "latin"))
+                }
+                if fonts:
+                    self.check_value(
+                        all(font_matches(font, rule["latin_font"]) for font in fonts),
+                        "FORMULA-LATIN-FONT", "minor", "公式",
+                        "文本公式中的字母或数字未统一使用 Times New Roman。",
+                        part_loc, rule["latin_font"], sorted(fonts), "review",
+                    )
+                colors = {c.casefold() for c in rule["allowed_text_colors"]}
+                nonblack = [dict(text=preview(r.text, 12), color=str(r.font.color.rgb))
+                            for r in p.runs if r.font.color.rgb is not None
+                            and str(r.font.color.rgb).casefold() not in colors]
+                if nonblack:
+                    self.add("FORMULA-COLOR", "minor", "公式",
+                             "公式中存在非黑色字符，可能是编辑痕迹。", part_loc,
+                             rule["allowed_text_colors"], nonblack, "review")
 
+            math = equations.inspect_math(display) if has_math else {}
+            if math:
+                equations.report_math(self, loc, math)
+            body_alignment = equations.body_alignment(paragraph)
+            if display.body_column == 2 and display.number_column == 3:
+                self.check_value(
+                    body_alignment in (None, "center", "centerGroup"),
+                    "FORMULA-CENTER-ALIGN", "advisory", "公式",
+                    "三格公式的算式未采用居中对齐。请结合版面复核。",
+                    location, "居中", body_alignment, "review",
+                )
+            offset = display.center_offset_pt
+            if offset is not None and abs(offset) > 1:
+                offsets.setdefault(offset, []).append(location)
             formula_stats.append(
                 {
-                    "paragraph": index,
-                    "location": location,
-                    "type": kind,
-                    "number": number,
-                    "current_chapter": current_chapter,
+                    "paragraph": index, "location": location, "type": kind,
+                    "number": number, "current_chapter": current_chapter,
+                    "number_location": number_location, "table_index": display.table_index,
+                    "row": display.row, "body_column": display.body_column,
+                    "number_column": display.number_column,
+                    "leader": equations.leader_hint(number_p) if number else None,
+                    "body_spacing": equations.spacing(paragraph),
+                    "number_spacing": equations.spacing(number_p) if number_location else None,
+                    "body_alignment": body_alignment, "center_offset_pt": offset, "math": math,
                 }
             )
+
+        # 侧栏不等宽会使中格偏离表格几何中心。汇总同一偏移，避免每式反复报警。
+        for offset, locations in offsets.items():
+            self.add("FORMULA-CENTER-OFFSET", "advisory", "公式",
+                     "公式中格与表格中心有偏移。请结合表格位置与段落对齐核对版心。",
+                     locations[0], "表格中格中心偏移量（左负右正，磅）",
+                     {"offset_pt": offset, "count": len(locations)}, "review")
 
         for chapter, sequences in sorted(numbers_by_chapter.items()):
             counts = Counter(sequences)
@@ -896,6 +855,13 @@ class Auditor:
         rule = self.rules["table"]
         label = normalized(rule["continuation_label"])
         table_stats: list[dict[str, Any]] = []
+        paired = {b["index"]: (key, spec) for key, spec in self.table_groups.items() for b in spec["bodies"]}
+        details = []
+        layouts = []
+        for key, spec in self.table_groups.items():
+            self.check_value(not spec["punctuation"], "TABLE-TITLE-PUNCT", "minor", "表格",
+                             "表名中含标点，核对能否将单位、条件移至表头或表注。", key,
+                             "表名不用标点", spec["punctuation"], "review")
         paragraphs_since_table: list[Paragraph] = []
         previous_table: dict[str, Any] | None = None
         continuation_count = 0
@@ -908,6 +874,17 @@ class Auditor:
                 continue
 
             table_index += 1
+            if equations.is_equation_table(block):
+                layouts.append(table_index)
+                paragraphs_since_table = []
+                previous_table = None
+                continue
+            if table_index in paired:
+                key, spec = paired[table_index]
+                detail = table_checks.inspect_table(block, table_index, spec["content_width_pt"])
+                detail["label"] = key
+                details.append(detail)
+                self.add_table_reviews(detail["findings"], key)
             current_header = row_text(block.rows[0]) if block.rows else tuple()
             columns = len(block.columns)
             repeat_header = first_row_repeats(block)
@@ -933,6 +910,7 @@ class Auditor:
             )
             likely_continuation = bool(
                 previous_table and same_header and not new_caption
+                and not any(p._p in self.subtitles for p in paragraphs_since_table)
             )
             loc = f"表格 {table_index}"
 
@@ -1026,10 +1004,42 @@ class Auditor:
             previous_table = current_info
             paragraphs_since_table = []
 
+        self.add_table_reviews(table_checks.header_weight_findings(details))
+        gaps = [k for k,v in self.table_groups.items() if v["no_gap"]]
+        if gaps:
+            self.add("TABLE-SPACING-AFTER", "advisory", "表格",
+                     "表或表注直接接正文，两段之间未见额外段距。批注与示例有差异，结合实页复核。",
+                     "表后间隔", "按批注空一行，核对等效留白", gaps, "review")
         self.stats["table_audit"] = {
-            "tables": table_stats,
-            "continuations": continuation_count,
+            "tables": table_stats, "continuations": continuation_count,
+            "equation_layouts": layouts, "details": details,
+            "groups": {k: dict(indices=[b["index"] for b in r["bodies"]],
+                               next_kind=r["next_kind"], note=r["note"], spacing_pt=r["spacing_pt"],
+                               punctuation=r["punctuation"]) for k,r in self.table_groups.items()},
         }
+
+    def add_table_reviews(self, items, label=""):
+        for item in items:
+            self.add(item["code"], "advisory", "表格", item["message"],
+                     (label + " " + item["location"]).strip(),
+                     item["expected"], item["actual"], "review")
+
+    def audit_table_pages(self, path, probe):
+        from table_render import inspect_table_pages
+        objects = probe["objects"]
+        review = inspect_table_pages(path, self.table_groups, objects)
+        probe["table_pages"] = review["tables"]
+        self.add_table_reviews(review["findings"])
+        for key, result in review["tables"].items():
+            obj = objects.get(key)
+            # 有跨页证据时保留原提示。只在每一块均定位成功时补齐标题和表尾。
+            if obj and result["status"] == "same_page" and obj["status"] != "separated" and obj.get("last_row") != "next_page":
+                obj.update(status="same_page", last_row="same_page", body_count=len(result["bodies"]))
+        gaps = {k:r["gap"]["delta_pt"] for k,r in review["tables"].items()
+                if r.get("gap",{}).get("review")}
+        if gaps:
+            self.add("TABLE-PDF-GAP", "advisory", "表格", "表后间距偏紧，核对表注末行或底线与正文位置。",
+                     "实页测量", "按模板批注和示例分别核对，单位为磅", gaps, "review")
 
     def audit_package(self) -> None:
         comments = 0
@@ -1277,6 +1287,7 @@ def markdown_report(report: dict[str, Any]) -> str:
         if 'pdf_compare' in report['pagination_flags']:
             lines.append('与基准比较的结果见 JSON 中的 pdf_compare。页脚无法唯一定位时须人工复核。')
         lines.extend(['','## 结论',''])
+    lines[-2:] = evidence.object_summary(report) + lines[-2:]
     if report["stats"].get("reference_document"):
         lines.append("当前正在核验已登记的空白模板。批注、示例文字和两套文献示例保留在报告中，不作论文违规判定。")
     if counts.get("blocker", 0):
@@ -1545,6 +1556,11 @@ def main() -> int:
         from render_probe import scan_render, compare_render, font_evidence, render_summary, render_review
         probe=scan_render(args.pdf,rendered,typography)
         probe['font_evidence']=font_evidence(probe,typography,flags['layout']['math_font'])
+        auditor.audit_table_pages(args.pdf, probe)
+        from equation_pages import review_displays
+        review_displays(auditor, probe)
+        from render_probe import recount
+        recount(probe)
         flags['render']=probe
         if rendered['blank']:
             finding('BLANK', rendered['blank'], 'blocker')

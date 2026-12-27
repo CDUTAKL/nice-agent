@@ -31,7 +31,13 @@ def verify_record(report, digest):
     require(rows[6]['locations']==['段25'] and rows[7]['locations']==['段26'],'题名作者混淆')
     require(rows[19]['objects']==24, '目录标题或条目缺失')
     require(rows[28]['objects']==1 and rows[33]['objects']==1, '公式或续表定位错误')
-    require(all(not rows[k]['findings'] for k in (6,7,19,22,28,33)), '关键对象存在非预期差异')
+    require(all(not rows[k]['findings'] for k in (6,7,19,22,33)), '关键对象存在非预期差异')
+    # 两份校方原件都保留空白分隔。要求命中此冲突且仅以人工复核呈现。
+    hints = rows[28]['findings']
+    require(len(hints)==1 and hints[0]['field']=='点引线待核'
+            and hints[0]['basis']=='人工复核'
+            and hints[0]['actual']==dict(count=1,locations=rows[28]['locations']),
+            '示例公式的点引线冲突未被正确记录')
     require(special['unlocated']==[26], '无 PDF 时应仅保留第 26 项未定位')
     checks=report['findings']
     require(not any(i['code'] in ('STRUCTURE-PROTECT-001','ALIGN-UNKNOWN') for i in checks),
