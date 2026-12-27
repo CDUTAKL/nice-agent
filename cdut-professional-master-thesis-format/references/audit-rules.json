@@ -1,5 +1,5 @@
 {
-  "skill_version": "0.4.1",
+  "skill_version": "0.5.0",
   "template": {
     "school": "成都理工大学",
     "degree_type": "专业学位硕士",
@@ -98,7 +98,7 @@
       "size_pt": 12,
       "bold": false,
       "alignment": "justify",
-      "first_line_pt": 24,
+      "first_line_chars": 2,
       "space_before_pt": 0,
       "space_after_pt": 0,
       "line_spacing": 1.25
@@ -120,6 +120,7 @@
       "space_after_pt": 3
     },
     "reference_entry": {
+      "first_line_chars": -1,
       "fonts": {"east_asia": "宋体", "latin": "Times New Roman"},
       "size_pt": 10.5,
       "alignment": "left",

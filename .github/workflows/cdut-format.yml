@@ -1,0 +1,41 @@
+name: CDUT format
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: Format and layout (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify public checkout has no private templates
+        run: >-
+          python -c "from pathlib import Path; p = Path('cdut-professional-master-thesis-format');
+          assert not list(p.rglob('*.docx')) and not list(p.rglob('comment-parts.json'))"
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt "pytest>=8,<10"
+      - name: Format checks on synthetic documents
+        run: python -m pytest -q -p no:cacheprovider cdut-professional-master-thesis-format/tests
+      - name: Orchestrator and release gates
+        run: python -m pytest -q -p no:cacheprovider cdut-thesis-audit-agent/tests
+      - name: Layout and rendering
+        run: python -m pytest -q -p no:cacheprovider mac-windows-thesis-layout/scripts

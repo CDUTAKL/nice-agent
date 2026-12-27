@@ -4,10 +4,12 @@
 
 成都理工大学专业学位硕士论文格式审计与定稿门禁工具。
 
-仓库包含两部分：
+仓库提供以下工具。
 
 - `cdut-professional-master-thesis-format`：底层论文格式 Skill，负责 DOCX 结构、引用、参考文献、图表、公式、域和 PDF 视觉检查。
 - `cdut-thesis-audit-agent`：总控插件，负责依赖预检、授权门禁、阶段恢复、修复前后差异、Word 定稿和发布判定。
+
+- `mac-windows-thesis-layout` 提供跨平台分页检查。
 
 ## 隐私与授权
 
@@ -19,7 +21,7 @@
 - 真实 Zotero/EndNote 文献元数据；
 - 成都理工大学论文模板 DOCX。
 
-学校模板未随仓库发布。合法取得模板后，将其放置为：
+格式技能 0.5.0 支持 [双模板回归与 42 项检查](cdut-professional-master-thesis-format/references/verification.md)。公开包不含模板、批注库或真实稿件。可以设置 `CDUT_TEMPLATE` 或使用 `--template` 选择本地已授权原件，也可将其放在以下位置。
 
 ```text
 cdut-professional-master-thesis-format/assets/cdut-professional-master-20230905.docx
@@ -48,14 +50,15 @@ cdut-professional-master-thesis-format/assets/cdut-professional-master-20230905.
 安装 Python 依赖：
 
 ```powershell
-pip install -r requirements.txt
+python -m pip install -r requirements.txt "pytest>=8,<10"
 ```
 
 运行测试：
 
 ```powershell
-python -m unittest discover -s cdut-professional-master-thesis-format/tests -p "test_*.py"
-python -m unittest discover -s cdut-thesis-audit-agent/tests -p "test_*.py"
+python -m pytest -q cdut-professional-master-thesis-format/tests
+python -m pytest -q cdut-thesis-audit-agent/tests
+python -m pytest -q mac-windows-thesis-layout/scripts
 ```
 
 默认只读审计：

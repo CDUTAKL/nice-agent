@@ -159,6 +159,22 @@ class CitationRepairRegressionTests(unittest.TestCase):
             temp = Path(temp_name)
             generate_fixtures(temp)
             source = temp / "synthetic_citation_runs.docx"
+            # 片段单独交给修复器时缺少正文锚点，不能排除封面或声明。
+            # 先明确它位于第一章内，再分别验证默认保护和显式启用的效果。
+            doc = Document(source)
+            doc.add_heading("第1章  合成测试", level=1)
+            doc._element.body.insert(0, doc.paragraphs[-1]._p)
+            doc.save(source)
+            subprocess.run(
+                [sys.executable, str(SCRIPTS / "safe_repair.py"), str(source),
+                 "--output", str(temp / "default.docx"),
+                 "--report", str(temp / "default.json")],
+                check=True,
+            )
+            default = json.loads((temp / "default.json").read_text(encoding="utf-8"))
+            self.assertEqual(default["changes"], [])
+            with zipfile.ZipFile(source) as before, zipfile.ZipFile(temp / "default.docx") as after:
+                self.assertEqual(before.read("word/document.xml"), after.read("word/document.xml"))
             repaired = temp / "repaired.docx"
             log = temp / "repair.json"
             subprocess.run(
@@ -170,6 +186,7 @@ class CitationRepairRegressionTests(unittest.TestCase):
                     str(repaired),
                     "--report",
                     str(log),
+                    "--circled-dash-width",
                 ],
                 check=True,
             )
@@ -233,6 +250,22 @@ class TableRegressionTests(unittest.TestCase):
             temp = Path(temp_name)
             generate_fixtures(temp)
             source = temp / "synthetic_long_table.docx"
+            # 片段单独交给修复器时缺少正文锚点，不能排除封面或声明。
+            # 先明确它位于第一章内，再分别验证默认保护和显式启用的效果。
+            doc = Document(source)
+            doc.add_heading("第1章  合成测试", level=1)
+            doc._element.body.insert(0, doc.paragraphs[-1]._p)
+            doc.save(source)
+            subprocess.run(
+                [sys.executable, str(SCRIPTS / "safe_repair.py"), str(source),
+                 "--output", str(temp / "default.docx"),
+                 "--report", str(temp / "default.json")],
+                check=True,
+            )
+            default = json.loads((temp / "default.json").read_text(encoding="utf-8"))
+            self.assertEqual(default["changes"], [])
+            with zipfile.ZipFile(source) as before, zipfile.ZipFile(temp / "default.docx") as after:
+                self.assertEqual(before.read("word/document.xml"), after.read("word/document.xml"))
             repaired = temp / "long-table-repaired.docx"
             log = temp / "long-table-repair.json"
             subprocess.run(
@@ -244,6 +277,7 @@ class TableRegressionTests(unittest.TestCase):
                     str(repaired),
                     "--report",
                     str(log),
+                    "--repeat-long-headers",
                 ],
                 check=True,
             )

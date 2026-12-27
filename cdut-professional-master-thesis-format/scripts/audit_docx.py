@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import os
+import audit_evidence as evidence
+from school22 import index as school_index
 import hashlib
 import json
 import re
@@ -15,6 +18,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from lxml import etree as ET
+from word_properties import (
+    style_chain, effective_para_value, indent_chars, iter_content_paragraphs,
+    is_toc_entry, is_protected_run, value as property_value, body_paragraphs,
+)
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
@@ -59,6 +67,7 @@ class Finding:
     expected: Any = None
     actual: Any = None
     fixability: str = "manual"
+    basis: str = evidence.REVIEW
 
 
 def sha256(path: Path) -> str:
@@ -94,18 +103,18 @@ def close(actual: float | None, expected: float, tolerance: float) -> bool:
     return actual is not None and abs(actual - expected) <= tolerance
 
 
-def style_chain(style: Any) -> Iterable[Any]:
-    seen: set[int] = set()
-    while style is not None and id(style) not in seen:
-        seen.add(id(style))
-        yield style
-        style = style.base_style
-
-
 def rpr_font(rpr: Any, key: str) -> str | None:
     if rpr is None or rpr.rFonts is None:
         return None
     return rpr.rFonts.get(qn(f"w:{key}"))
+
+
+def run_default(p, key, attribute="val"):
+    root = p.part.package.main_document_part.styles.element
+    node = root.find("/".join(qn("w:"+k) for k in ("docDefaults","rPrDefault","rPr",key)))
+    if node is not None:
+        return node.get(qn("w:"+attribute))
+    return None
 
 
 def effective_run_font(run: Any, paragraph: Any, script: str) -> str | None:
@@ -125,7 +134,7 @@ def effective_run_font(run: Any, paragraph: Any, script: str) -> str | None:
             return value
         if script == "latin" and style.font.name:
             return style.font.name
-    return None
+    return run_default(paragraph, "rFonts", key)
 
 
 def effective_run_size(run: Any, paragraph: Any) -> float | None:
@@ -137,7 +146,8 @@ def effective_run_size(run: Any, paragraph: Any) -> float | None:
     for style in style_chain(paragraph.style):
         if style.font.size is not None:
             return points(style.font.size)
-    return None
+    v = run_default(paragraph, "sz")
+    return int(v)/2 if v and v.isdecimal() else None
 
 
 def effective_run_bold(run: Any, paragraph: Any) -> bool | None:
@@ -152,19 +162,19 @@ def effective_run_bold(run: Any, paragraph: Any) -> bool | None:
     return None
 
 
-def effective_para_value(paragraph: Any, attr: str) -> Any:
-    value = getattr(paragraph.paragraph_format, attr)
-    if value is not None:
-        return value
-    for style in style_chain(paragraph.style):
-        value = getattr(style.paragraph_format, attr)
-        if value is not None:
-            return value
-    return None
-
-
 def font_matches(actual: str, expected: str) -> bool:
-    return actual.casefold() in {value.casefold() for value in FONT_ALIASES.get(expected, {expected})}
+    # 只合并同族别名。混有非同族字体时仍须核验，不以列表中出现目标字体判通过。
+    aliases = {v.casefold() for v in FONT_ALIASES.get(expected, {expected})}
+    faces = {v.strip().casefold() for v in re.split(r"[;；]", actual) if v.strip()}
+    return bool(faces) and faces <= aliases
+
+
+def is_formula_paragraph(p):
+    t = p.text.strip()
+    m = re.search(r"[（(]\s*(\d+)\s*[-－—]\s*(\d+)\s*[）)]\s*$", t)
+    return bool(p._p.xpath('.//m:oMathPara') or
+                (m and _is_equation_target(p,t,m)) or
+                (not t and p._p.xpath('.//m:oMath|.//w:object')))
 
 
 def paragraph_kind(text: str, paragraph: Paragraph | None = None) -> str | None:
@@ -236,8 +246,13 @@ class Auditor:
         actual: Any = None,
         fixability: str = "manual",
     ) -> None:
+        origin = evidence.basis(code, severity)
+        if origin == evidence.EXAMPLE:
+            severity, fixability = 'advisory', 'review'
+        if origin in (evidence.RECOMMENDED, evidence.PREFERENCE) and fixability=='safe':
+            fixability = 'review'
         self.findings.append(
-            Finding(code, severity, category, message, location, expected, actual, fixability)
+            Finding(code, severity, category, message, location, expected, actual, fixability, origin)
         )
 
     def check_value(
@@ -268,7 +283,10 @@ class Auditor:
     def audit_sections(self) -> None:
         expected = self.rules["document"]
         self.stats["sections"] = len(self.doc.sections)
+        footer_defined = False
         for index, section in enumerate(self.doc.sections, start=1):
+            # 未显式覆盖的页脚会沿用上节。封面与题名页均无页脚时，零距离仅保留作示例差异。
+            footer_defined = footer_defined or bool(section._sectPr.xpath('./w:footerReference'))
             loc = f"分节 {index}"
             self.check_value(
                 close(cm(section.page_width), expected["page_width_cm"], self.page_tolerance),
@@ -324,7 +342,8 @@ class Auditor:
                 self.check_value(
                     close(actual, expected[key], self.page_tolerance),
                     f"PAGE-{key.upper()}",
-                    "major",
+                    "advisory" if index<=2 and not footer_defined and key=="footer_distance_cm"
+                    and actual==0 else "major",
                     "页眉页脚",
                     f"{label}与模板规则不一致。",
                     loc,
@@ -368,8 +387,17 @@ class Auditor:
         return False
 
     def audit_structure(self) -> None:
-        paragraphs = self.doc.paragraphs
-        nonempty = [p for p in paragraphs if p.text.strip()]
+        paragraphs = list(iter_content_paragraphs(self.doc))
+        nonempty = [p for p in paragraphs if p.text.strip() and not is_toc_entry(p)]
+        toc = school_index(self.source)['toc']
+        self.stats['toc_index'] = dict(count=len(toc), nested=sum(not t['editable'] for t in toc),
+                                       deviations=sum(t['problem'] for t in toc), entries=toc)
+        if not toc:
+            self.add('TOC-UNMEASURED','advisory','目录','未识别可核验条目。请更新目录并复核样式。','目录')
+        for entry in toc:
+            self.check_value(not entry['problem'],'TOC-ENTRY-LINE','minor','目录',
+                             '目录有效行距需为 1.25 倍。控件内仅检查。',str(entry['paragraph']),
+                             ['300','auto'],[entry['line'],entry['rule']],'review')
         self.stats["paragraphs"] = len(paragraphs)
         self.stats["nonempty_paragraphs"] = len(nonempty)
         self.stats["tables"] = len(self.doc.tables)
@@ -394,6 +422,9 @@ class Auditor:
     ) -> None:
         loc = f"段落 {index}「{preview(paragraph.text)}」"
         alignment = effective_para_value(paragraph, "alignment")
+        if alignment is None and property_value(paragraph, 'jc'):
+            self.add('ALIGN-UNKNOWN', 'advisory', '段落', '对齐标识未知，需查看实际方向。',
+                     loc,rule.get('alignment'),property_value(paragraph,'jc'))
         if rule.get("alignment") and alignment is not None:
             expected_alignment = ALIGNMENTS[rule["alignment"]]
             self.check_value(
@@ -411,7 +442,7 @@ class Auditor:
         for key, attr, label in (
             ("space_before_pt", "space_before", "段前"),
             ("space_after_pt", "space_after", "段后"),
-            ("first_line_pt", "first_line_indent", "首行缩进"),
+
         ):
             if key not in rule:
                 continue
@@ -430,10 +461,23 @@ class Auditor:
                 "safe",
             )
 
+        want = rule.get("first_line_chars")
+        if want is None and "first_line_pt" in rule:
+            want = rule["first_line_pt"] / rule.get("size_pt", 12)
+        if want is not None:
+            got = indent_chars(paragraph, font_pt=rule.get("size_pt",12))
+            self.check_value(abs((got or 0)-want) <= 0.05, f"PARA-{kind.upper()}-INDENT-CHARS",
+                             "advisory" if got is None and kind=="reference_entry" else "minor", "段落", "首行缩进与要求不符，负值为悬挂缩进。", loc,
+                             want, got if got is not None else "未声明或依赖列表", "review")
         if "line_spacing" in rule:
             actual_spacing = effective_para_value(paragraph, "line_spacing")
             # Multiple line spacing is stored as float. Exact/at-least spacing is
             # a Length subclass of int and must not be compared with a multiplier.
+            if actual_spacing is not None and not isinstance(actual_spacing, float):
+                self.add(f"PARA-{kind.upper()}-LINE-TYPE", "minor", "段落",
+                         "磅值行距与要求的倍数行距不同，公式混排需核对显示。",
+                         loc, rule['line_spacing'], dict(pt=actual_spacing.pt,
+                             rule=property_value(paragraph,'spacing','lineRule')), "review")
             if isinstance(actual_spacing, float):
                 actual = float(actual_spacing)
                 self.check_value(
@@ -451,7 +495,8 @@ class Auditor:
     def audit_run_format(
         self, index: int, paragraph: Any, kind: str, rule: dict[str, Any]
     ) -> None:
-        runs = [run for run in paragraph.runs if run.text and not run.text.isspace()]
+        runs = [run for run in paragraph.runs if run.text and not run.text.isspace()
+                and not run._r.xpath('.//w:vertAlign|.//w:footnoteReference|.//w:commentReference')]
         if not runs:
             return
         loc = f"段落 {index}「{preview(paragraph.text)}」"
@@ -545,14 +590,15 @@ class Auditor:
         in_body = False
         in_references = False
 
-        for index, paragraph in enumerate(self.doc.paragraphs, start=1):
+        for index, node in body_paragraphs(self.doc.element.body):
+            paragraph = Paragraph(node, self.doc._body)
             text = paragraph.text.strip()
             if not text:
                 continue
             compact = normalized(text)
             kind = paragraph_kind(text, paragraph)
             style_name = (paragraph.style.name or "").casefold()
-            is_toc_entry = (
+            toc_candidate = (
                 kind != "toc_heading"
                 and (
                     style_name.startswith("toc")
@@ -560,9 +606,11 @@ class Auditor:
                     or "toc " in style_name
                 )
             )
-            if is_toc_entry:
+            if toc_candidate or is_toc_entry(paragraph):
                 continue
 
+            if is_formula_paragraph(paragraph):
+                continue
             if re.match(r"^第\s*1\s*章", text):
                 in_body = True
             if compact == "参考文献":
@@ -576,7 +624,7 @@ class Auditor:
             elif (
                 in_body
                 and kind is None
-                and len(compact) >= 15
+                and (len(compact) >= 15 or compact.endswith(("。","！","？")))
                 and not re.match(r"^(注|数据来源|图片来源)[:：]", text)
                 and not re.search(r"[（(]\s*\d+\s*[-－—]\s*\d+\s*[）)]\s*$", text)
             ):
@@ -644,7 +692,9 @@ class Auditor:
         for index, (location, paragraph) in enumerate(formula_paragraphs, start=1):
             text = paragraph.text.strip()
             style_name = (paragraph.style.name or "").casefold()
-            toc_entry = style_name.startswith("toc") or style_name.startswith("目录")
+            toc_entry = is_toc_entry(paragraph) or style_name.startswith(("toc","目录"))
+            if toc_entry:
+                continue
             chapter_match = re.match(r"^第\s*(\d+)\s*章(?:\s|$)", text)
             if chapter_match and not toc_entry:
                 current_chapter = int(chapter_match.group(1))
@@ -731,13 +781,13 @@ class Auditor:
                 self.check_value(
                     actual_pt >= rule["minimum_line_spacing_pt"],
                     "FORMULA-LINE",
-                    "major",
+                    "advisory",
                     "公式",
-                    "公式段落的最小/固定行距不足，可能裁切上下标。",
+                    "批注建议可用最小值 18 磅。请按实际导出检查公式上下标有无裁切。",
                     loc,
                     f">={rule['minimum_line_spacing_pt']} pt",
                     f"{actual_pt:g} pt ({line_rule})",
-                    "safe",
+                    "review",
                 )
             else:
                 self.add(
@@ -950,13 +1000,13 @@ class Auditor:
                 if not repeat_header:
                     self.add(
                         "TABLE-HEADER-REPEAT",
-                        "minor",
+                        "advisory",
                         "表格",
                         "可能跨页的单表未设置 Word 重复标题行。",
                         loc,
-                        "首行启用重复标题行",
+                        "确实跨页时重复表头",
                         False,
-                        "safe",
+                        "review",
                     )
 
             current_info = {
@@ -1023,9 +1073,16 @@ class Auditor:
                 structure_counts["ole_objects"] += len(
                     re.findall(r"<(?:o:OLEObject|w:object)\b", data)
                 )
-                structure_counts["document_protection"] += len(
-                    re.findall(r"<w:documentProtection\b", data)
-                )
+                if name == "word/settings.xml":
+                    # Word 即使关闭了文档保护也可能保留节点和散列。实际开关是 enforcement。
+                    settings = ET.fromstring(archive.read(name))
+                    for protection in settings.findall(qn("w:documentProtection")):
+                        switch = protection.get(qn("w:enforcement"), "0").lower()
+                        if switch in {"true", "on", "1"}:
+                            structure_counts["document_protection"] += 1
+                        elif switch not in {"false", "off", "0"}:
+                            self.add("PROTECTION-UNKNOWN","advisory","文档保护",
+                                     "文档保护开关未知，请人工核实。",name,"布尔值",switch)
                 if name.startswith("word/header"):
                     structure_counts["header_parts"] += 1
                 if name.startswith("word/footer"):
@@ -1220,6 +1277,8 @@ def markdown_report(report: dict[str, Any]) -> str:
         if 'pdf_compare' in report['pagination_flags']:
             lines.append('与基准比较的结果见 JSON 中的 pdf_compare。页脚无法唯一定位时须人工复核。')
         lines.extend(['','## 结论',''])
+    if report["stats"].get("reference_document"):
+        lines.append("当前正在核验已登记的空白模板。批注、示例文字和两套文献示例保留在报告中，不作论文违规判定。")
     if counts.get("blocker", 0):
         lines.append("存在阻断性结构或页面问题，当前不宜进入提交阶段。")
     elif counts.get("major", 0):
@@ -1227,20 +1286,22 @@ def markdown_report(report: dict[str, Any]) -> str:
     else:
         lines.append("结构化检查未发现阻断性或主要问题，但仍须完成 Word/PDF 人工验收门。")
 
+    lines.extend(evidence.markdown(report.get('stats',{})))
     lines.extend(
         [
             "",
             "## 发现的问题",
             "",
-            "| 严重程度 | 规则 | 类别 | 位置 | 问题 | 期望 | 实际 | 可修复性 |",
-            "|---|---|---|---|---|---|---|---|",
+            "| 严重程度 | 依据 | 规则 | 类别 | 位置 | 问题 | 期望 | 实际 | 可修复性 |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
     )
     if not report["findings"]:
-        lines.append("| - | - | - | - | 未发现结构化问题 | - | - | - |")
+        lines.append("| - | - | - | - | - | 未发现通用检查问题 | - | - | - |")
     for item in report["findings"]:
         values = [
             item["severity"],
+            item.get("basis",evidence.REVIEW),
             item["code"],
             item["category"],
             item["location"],
@@ -1394,6 +1455,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--strict-markers", action="store_true",
                         help="Project rule: fail on non-heading pagination marks or unresolved table styles")
+    parser.add_argument('--template', type=Path, help='已核验的本地 2023-09-05 学校模板，启用 42 项专项')
     parser.add_argument('--pdf', type=Path, help='当前 Word 或 WPS 导出文件')
     parser.add_argument('--reference-pdf', type=Path, help='可选的同稿基准 PDF')
     args = parser.parse_args()
@@ -1425,6 +1487,24 @@ def main() -> int:
 
     auditor = Auditor(source, rules)
     auditor.run()
+    supplied = args.template or os.environ.get('CDUT_TEMPLATE')
+    template = Path(supplied).expanduser() if supplied else skill_dir/'assets/cdut-professional-master-20230905.docx'
+    if supplied or template.exists():
+        try:
+            auditor.stats['school42'] = evidence.school_evidence(source, template, args.pdf)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f'专项检查未完成，{exc}',file=sys.stderr)
+            return 1
+    else:
+        auditor.stats['school42'] = {'enabled':False,'reason':'未提供学校模板，仅运行通用检查'}
+    # 只有原始文件指纹才进入模板自检模式，不能因论文保留了示例文字就免于常规检查。
+    from template42 import TEMPLATE_HASHES
+    auditor.stats['reference_document'] = before in TEMPLATE_HASHES
+    if auditor.stats['reference_document']:
+        for finding in auditor.findings:
+            if finding.code in ('CLEAN-001','CLEAN-002','CLEAN-003','REF-MIXED-SYSTEM','REF-NO-CITATIONS',
+                                 'FORMULA-COLOR','PARA-REFERENCE_ENTRY-ALIGN','REF-ONLINE-URL'):
+                finding.basis, finding.severity, finding.fixability = evidence.EXAMPLE, 'advisory', 'review'
     flags = inspect_flags(source)
     typography=inspect_source(source)
     flags['typography']=typography
@@ -1440,6 +1520,28 @@ def main() -> int:
         def finding(key, observed, level='advisory'):
             auditor.add('PROJECT-PDF-'+key, level, '导出分页', '按物理页及页脚分别核实分页。',
                         '详见 pagination_flags.pdf 与 pdf_compare', '无异常或差异', str(observed), 'manual')
+        # 页数、字形和印刷效果相同仍可能复制出空格，另查字体的文本映射。
+        from copy_layer import inspect as inspect_digits
+        flags['digit_map']=inspect_digits(args.pdf)
+        if flags['digit_map']:
+            auditor.add('PDF-DIGIT-MAP','major','数字复制','字体数字字形被映射为空格，需在独立 PDF 中恢复映射并核对像素。',
+                        'pagination_flags.digit_map','无数字映射为空格',str(flags['digit_map']),'manual')
+        from section_probe import inspect_pages
+        sections = flags['sections_probe'] = inspect_pages(args.docx,args.pdf,rendered)
+        headers = evidence.rendered_headers(rendered['records'], sections['chapters'],
+                                            school_index(source)['titles'])
+        auditor.stats['rendered_headers']=headers
+        if headers['example_pages']:
+            auditor.add('HEADER-LONG-EXAMPLE','advisory','页眉页脚',
+                        '偶页使用模板中的另一种校名。请对照批注和当届通知，不自动改写。',
+                        str(headers['example_pages']),headers['expected'],headers['example'],'review')
+        if headers['errors']:
+            auditor.add('HEADER-PDF-CHECK','advisory','页眉页脚','按印刷页码复核奇偶方向、页眉与页码识别。',
+                        '实页',None,headers['errors'],'review')
+        if sections['numeric_headers']:
+            finding('HEADER-NUMERIC',sections['numeric_headers'],'major')
+        if sections['risks']:
+            finding('SECTION',sections['risks'])
         from render_probe import scan_render, compare_render, font_evidence, render_summary, render_review
         probe=scan_render(args.pdf,rendered,typography)
         probe['font_evidence']=font_evidence(probe,typography,flags['layout']['math_font'])
@@ -1484,6 +1586,7 @@ def main() -> int:
             "manual",
         )
 
+    auditor.findings.sort(key=lambda item: (SEVERITY_ORDER[item.severity], item.code, item.location))
     severity_counts = Counter(item.severity for item in auditor.findings)
     report = {
         "schema_version": "1.0",
@@ -1500,6 +1603,7 @@ def main() -> int:
             "checks": auditor.checks,
             "findings": len(auditor.findings),
             "findings_by_severity": dict(severity_counts),
+            "findings_by_basis": dict(Counter(i.basis for i in auditor.findings)),
         },
         "pagination_flags": flags,
         "stats": auditor.stats,
@@ -1508,16 +1612,19 @@ def main() -> int:
     }
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    stem = re.sub(r"[^\w.-]+", "_", source.stem, flags=re.UNICODE).strip("_")
+    stem = evidence.report_stem(source)
     json_path = args.output_dir / f"{stem}_audit.json"
     md_path = args.output_dir / f"{stem}_audit.md"
-    json_path.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    md_path.write_text(markdown_report(report), encoding="utf-8")
+    reports = {json_path: json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+               md_path: markdown_report(report)}
     if args.pdf:
         from render_probe import detail_report
-        (args.output_dir / (stem+'_objects.md')).write_text(detail_report(flags),encoding='utf-8-sig')
+        reports[args.output_dir/(stem+'_objects.md')]='\ufeff'+detail_report(flags)
+    try:
+        evidence.write_reports(reports, [source,args.pdf,args.reference_pdf,template,rules_path,citation_rules_path])
+    except (OSError, ValueError) as exc:
+        print(f'报告写入失败，{exc}',file=sys.stderr)
+        return 1
 
     print(f"Markdown report: {md_path}")
     print(f"JSON report: {json_path}")

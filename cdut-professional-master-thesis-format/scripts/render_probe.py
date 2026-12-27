@@ -48,6 +48,43 @@ def _figure(page, top, spec, bound=0):
     return None
 
 
+def footprint(page,nxt,top,spec,bound,kind):
+    """测量可见印迹；缺少对应证据时不以源尺寸推算实际高度。"""
+    sizes=spec.get('sizes_pt',[])
+    h=max((v for u,v in sizes),default=240)
+    boxes=[]
+    for tag,b in page['ink']:
+        x,y,u,v=b
+        if kind=='bitmap' and tag=='fill-image' and v-y>18 and u-x>38 and y>=bound-3 and -5<=top-v<42:
+            boxes.append(b)
+        elif kind=='vector' and tag.endswith('path') and max(bound,top-h-24,60)<=y<v<=top+4 and u>x and v-y>1:
+            boxes.append(b)
+    def union(items):
+        if items:
+            return [round(fn(b[i] for b in items),2) for i,fn in enumerate((min,min,max,max))]
+    caption=[b for b,txt,_ in page['lines'] if abs(b[1]-top)<2]
+    note=[]
+    expected=clean(spec.get('caption',''))
+    consumed=''.join(clean(t) for b,t,_ in page['lines'] if abs(b[1]-top)<2)
+    end=max((b[3] for b in caption),default=top)
+    for b,txt,sp in sorted(page['lines'],key=lambda r:r[0][1]):
+        if b[1]<=top+2:continue
+        if b[1]-end>12:break
+        if not note and expected and consumed!=expected and clean(txt) and (consumed+clean(txt)) in expected:
+            caption.append(b)
+            consumed+=clean(txt)
+        elif re.match(r'^\s*(?:图)?注\s*[：:]',txt) or (note and b[1]-end<6 and max(i['size'] for i in sp)<=11 and not re.match('^[图表]',txt)):
+            note.append(b)
+        else:break
+        end=b[3]
+    next_note=bool(nxt and any(60<b[1]<125 and re.match(r'^(图)?注\s*[：:]',txt) for b,txt,_ in nxt['lines']))
+    total=union(boxes+caption+note) if boxes and caption else None
+    return dict(image=union(boxes),caption=union(caption),note=union(note),source_pt=sizes,
+                height_pt=round(total[3]-total[1],2) if total else None,
+                review=not total or next_note or bool(note) or bool(expected and expected!=consumed),
+                possible_next_note=next_note)
+
+
 def _match(page,cells,lo,hi):
     # 合并单元格和多行表头的 PDF 阅读顺序可能不同，按不同单元格的内容取证。
     candidates = {clean(c) for c in cells if clean(c)}
@@ -198,6 +235,7 @@ def scan_render(path,scan,source):
                     row=dict(status='same_page' if kind else 'unresolved',evidence=kind)
                     if not kind and prev and top<160 and _figure(prev,None,spec):
                         row['status']='separated'
+                    row["footprint"]=footprint(cur,nxt,top,spec,last_fig,kind)
                     last_fig=top
                 result[key]=dict(loc,**row)
             prev,cur=cur,nxt

@@ -1,7 +1,7 @@
 """从 PDF 页脚、目录和图表题注提取定位信息，单独识别物理空白页。"""
 import re
 from collections import defaultdict
-import fitz
+import pymupdf as fitz
 
 
 def scan_pdf(path):
