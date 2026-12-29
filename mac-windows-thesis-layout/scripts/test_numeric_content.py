@@ -124,3 +124,36 @@ def test_no_numeric_evidence_cannot_be_reported_as_passed():
     info = dict(target=3, pages=3, size_changes=[], matched=120, missing=[], moved=[], extra_gaps=[])
     gate = release_check(info, dict(physical_pages=3, tables=[]), dict(count=0, review_tables=[]))
     assert any('数值' in r for r in gate['review'])
+
+
+@pytest.mark.parametrize(('before', 'after'), [
+    ('H₁', 'H₂'), ('H⁽¹⁾', 'H⁽²⁾'), ('q=e₍ₖ₎', 'q=e₍ⱼ₎'),
+    ('Hᵢ', 'Hⱼ'), ('H¹', 'H₁'), ('H¹', 'H1'), ('Hⁿ', 'H'),
+    ('⁽¹⁾', '⁽²⁾'), ('₍ₖ₎', '₍ⱼ₎'), ('×10⁻³', '×10⁺³'),
+    ('×10⁻³', '÷10⁻³'), ('×10⁻³', '×10⁻⁴'),
+])
+def test_standalone_indices_preserve_role_and_value(before, after):
+    from numeric_content import compare, extract
+    result = compare(extract([before]), extract([after]))
+    assert result['count'] == 1
+    assert result['reference_digest'] != result['current_digest']
+
+
+@pytest.mark.parametrize(('before', 'after'), [
+    ('H₁', 'H_1'), ('H₁', 'H_{1}'), ('H⁽¹⁾', 'H ^ (1)'),
+    ('q=e₍ₖ₎', 'q = e_{(k)}'), ('q=e₍ₖ₎', 'q=e_(k)'),
+    ('H⁽¹⁾', 'H\n⁽ ¹ ⁾'), ('×10⁻³', '× 10 ^ {−3}'),
+])
+def test_index_typography_preserves_equivalent_content(before, after):
+    from numeric_content import compare, extract
+    result = compare(extract([before]), extract([after]))
+    assert not result['changes'] and result['reference_digest'] == result['current_digest']
+
+
+def test_index_changes_report_original_glyphs_and_pages():
+    from numeric_content import compare, describe, extract
+    result = compare(extract(['标题', 'q=e₍ₖ₎']), extract(['q=e₍ⱼ₎']))
+    item = result['changes'][0]
+    assert item['reference']['physical'] == 2 and item['current']['physical'] == 1
+    report = '\n'.join(describe(result))
+    assert 'e₍ₖ₎' in report and 'e₍ⱼ₎' in report

@@ -4,6 +4,7 @@ from difflib import SequenceMatcher
 from hashlib import sha256
 from itertools import zip_longest
 import re
+import unicodedata
 
 # 只折叠全角 ASCII 与等价字形。整段做 NFKC 会把 ²、① 和普通 2、1 混为一谈。
 _EQUIVALENT = {n: n - 0xFEE0 for n in range(0xFF01, 0xFF5F)}
@@ -17,7 +18,16 @@ _EQUIVALENT.update(str.maketrans({
 # 明确支持论文常见的电量、功率、时间和 SI 单位，不将正文英文单词当作单位。
 # 上标只按幂处理，10⁻³ 可与 10^-3 对齐，不能误判成 103。
 _SUPERSCRIPT = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻', '0123456789+-')
-_POWER = r'(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\^\s*[+-]?\s*\d+)'
+_POWER = r'(?:\s*(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\^\s*(?:\{\s*[+-]?\s*\d+\s*\}|[+-]?\s*\d+)))'
+# 只对明确的 Unicode 上下标做兼容转换。先记录上、下位置，避免 H₁、H¹ 和 H1 碰撞。
+_SUPER = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂᵅᵝᵞᵟᵋᵠᵡ'
+_SUB = '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₔₕₖₗₘₙₚₛₜᵢⱼᵣᵤᵥᵦᵧᵨᵩᵪ'
+_LETTER = r'[A-Za-zΑ-Ωα-ω]'
+_ATOM = rf'(?:[+-]?\s*(?:\d+|{_LETTER}))'
+_PAYLOAD = rf'(?:\(\s*{_ATOM}\s*\)|{_ATOM})'
+_INDEX = (rf'(?P<base>(?<!{_LETTER}){_LETTER}\s*)?'
+          rf'(?P<index>[{_SUPER}](?:\s*[{_SUPER}])*|[{_SUB}](?:\s*[{_SUB}])*'
+          rf'|[_^]\s*(?:\{{\s*{_PAYLOAD}\s*\}}|{_PAYLOAD}))')
 _BASE = (r'(?:[μnumkMGT]?W(?:\s*(?:·\s*)?h)?|[μnumkMGT]?(?:Hz|Pa|J|V|A|Ω|F|g|m|s)'
          r'|[μmk]?A\s*h|[mk]?V[Aa]|min|h|dB|°\s*[CF]|K|mol|rad|rpm|p\.u\.'
          r'|千瓦时|千瓦|兆瓦时|兆瓦|毫秒|分钟|小时|秒|天|元)'
@@ -27,7 +37,8 @@ _TOKEN = re.compile(
     rf'(?P<number>(?:[+±-]\s*)?(?:\d+(?:(?:\.|[ \t]+\.[ \t]*)\d+)?|\.\d+)'
     rf'(?:[eE]\s*[+-]?\s*\d+|{_POWER})?)'
     rf'(?:\s*(?P<unit>[%‰‱]|{_UNIT}))?'
-    rf'|(?P<operator>[<>!]\s*=|[≤≥<>=≠≈≃∝±%‰‱])'
+    rf'|(?P<operator>[<>!]\s*=|[≤≥<>=≠≈≃∝±%‰‱×÷])'
+    rf'|{_INDEX}'
     rf'|(?P<label>(?<![A-Za-z]){_UNIT})')
 _COMPARISONS = {'<=': '≤', '>=': '≥', '!=': '≠'}
 
@@ -37,10 +48,18 @@ def _value(match):
     text = ''.join(match.group().split())
     if match['operator']:
         return _COMPARISONS.get(text, text)
+    if match['index']:
+        raw = ''.join(match['index'].split())
+        if raw[0] in '_^':
+            marker, value = raw[0], raw[1:].strip('{}')
+        else:
+            marker = '_' if raw[0] in _SUB else '^'
+            value = unicodedata.normalize('NFKC', raw).translate(_EQUIVALENT)
+        return (match['base'] or '').strip() + marker + value
     if match['number']:
         text = text.replace('E', 'e', 1)
     text = re.sub(r'[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+', lambda m: '^' + m.group().translate(_SUPERSCRIPT), text)
-    return text.replace('W·h', 'Wh')
+    return text.replace('W·h', 'Wh').replace('^{', '^').replace('}', '')
 
 
 def extract(pages, records=None):
@@ -65,6 +84,8 @@ def extract(pages, records=None):
         value = _value(m)
         values.append(value)
         pos = locate(m.start())
+        if m['index']:
+            pos['original'] = ''.join(m.group().split())
         if '\n' in m.group():
             # 单位可能换到下一物理页，同一项的起止都要能找回。
             pos.update({'end_' + k: v for k, v in locate(m.end() - 1).items()})
@@ -109,7 +130,7 @@ def describe(delta, limit=10):
         label = f"物理页 {position['physical']} 第 {position['line']} 行"
         if 'end_physical' in position:
             label += f"至物理页 {position['end_physical']} 第 {position['end_line']} 行"
-        return f"{label} {position['value']}"
+        return f"{label} {position.get('original', position['value'])}"
     lines = [f"数值与符号核查，基准 {delta['reference_count']} 项，对照 {delta['current_count']} 项，"
              f"文本层差异 {delta['count']} 处。行号按正文提取顺序计。"]
     if delta['reference_unreadable'] or delta['current_unreadable']:
