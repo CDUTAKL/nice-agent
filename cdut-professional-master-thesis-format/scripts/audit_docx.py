@@ -1289,7 +1289,11 @@ def markdown_report(report: dict[str, Any]) -> str:
         if 'numeric_content' in report['pagination_flags']:
             from numeric_content import describe
             lines.extend(['', '### 同稿数值与符号', ''])
-            lines.extend('- ' + text for text in describe(report['pagination_flags']['numeric_content']))
+            content = report['pagination_flags']['numeric_content']
+            lines.extend('- ' + text for text in describe(content))
+            if not content['reference_count'] or not content['current_count']:
+                lines.append('- 至少一侧没有可核对的数值或符号，须人工核验，不能认定两稿一致。')
+            lines.append('- 扫描页、转曲文字、混合图文及仅改变字符基线的上下标须核对原页。')
         lines.extend(['','## 结论',''])
     lines[-2:] = evidence.object_summary(report) + lines[-2:]
     if report["stats"].get("reference_document"):
@@ -1439,7 +1443,10 @@ def markdown_report(report: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "本报告只读取 DOCX 结构与格式属性，不等同于最终 Word/PDF 视觉验收。",
+            ("本报告核对 DOCX 结构、格式属性及所提供的 PDF 文本与页面证据。"
+             if 'pdf' in report.get('pagination_flags', {}) else
+             "本报告只读取 DOCX 结构与格式属性，尚未核对同稿 PDF。")
+            + "最终版式仍须在 Word 和实际导出页中逐页核验。",
             "",
         ]
     )

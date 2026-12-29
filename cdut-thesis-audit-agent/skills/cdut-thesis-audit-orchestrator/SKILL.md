@@ -42,10 +42,26 @@ python ../../scripts/orchestrate.py audit THESIS.docx --output-dir OUTPUT --resu
 python ../../scripts/orchestrate.py audit THESIS.docx --output-dir OUTPUT --resume --rerun-stage audit-source
 ```
 
-Pass `--baseline-pdf ORIGINAL.pdf` to compare final page count. The visual-QA stage creates `manual-review.json`. A reviewer must inspect every rendered page, fill every page status plus reviewer and timestamp, set `overall_status` to `pass`, and then rerun with:
+## Check two exports of one content revision
+
+For separate drafts, use `--baseline-pdf ORIGINAL.pdf` alone for a page count comparison in `verify`, `finalize`, or `full`. Enable `--same-document` only when the exports represent the same content. For example, to check a Windows PDF against a Mac export, run the following command.
 
 ```powershell
-python ../../scripts/orchestrate.py verify THESIS.docx --pdf FINAL.pdf --output-dir OUTPUT --resume --visual-review-file OUTPUT/visual-qa/manual-review.json
+python ../../scripts/orchestrate.py verify THESIS.docx --same-document --pdf WINDOWS.pdf --baseline-pdf MAC.pdf --output-dir OUTPUT
+```
+
+Use the same PDF arguments for `audit` to omit page rendering. In authorized `finalize` and `full` runs, supply only `--same-document --baseline-pdf MAC.pdf` alongside the normal authorization flags so the audit consumes the freshly exported PDF. For `repair`, check the repaired document separately after exporting it.
+
+Repeat the paired arguments when resuming, including when submitting a manual review. Inspect `same_document_comparison` in the run manifest and `pagination_flags.numeric_content` in the audit JSON. Replacing either PDF invalidates its paired audit even when the path is unchanged. Review `inspection_host` as the audit machine only. Record the actual export application and Word version separately if known.
+
+A numeric mismatch or stale evidence blocks release. Identical PDF bytes, unreadable text or a missing numeric sample require manual investigation. A match covers extractable numbers and symbols only. Inspect scans, outlined text, baseline shifts, formulas and reflow on the rendered pages.
+
+## Confirm visual review
+
+The visual-QA stage creates `manual-review.json`. Inspect every page, complete each status, reviewer and timestamp, and set `overall_status` to `pass` only when justified. For a paired review, resume with the original arguments and the completed file.
+
+```powershell
+python ../../scripts/orchestrate.py verify THESIS.docx --same-document --pdf WINDOWS.pdf --baseline-pdf MAC.pdf --output-dir OUTPUT --resume --visual-review-file OUTPUT/visual-qa/manual-review.json
 ```
 
 The review file is accepted only when its PDF hash, page set, and rendered-page image hashes match the current visual-QA report. `--confirm-visual-review` alone is deliberately insufficient.

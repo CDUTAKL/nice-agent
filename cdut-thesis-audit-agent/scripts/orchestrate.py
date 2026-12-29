@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,12 @@ REQUIRED_ENGINE_SCRIPTS = (
     "metadata_verify.py",
     "finalize_with_word.ps1",
     "visual_qa.py",
+)
+PAIRED_AUDIT_SCRIPTS = (
+    "numeric_content.py",
+    "printed_pages.py",
+    "render_probe.py",
+    "audit_evidence.py",
 )
 SEVERITIES = ("blocker", "major", "minor", "advisory")
 MIN_FREE_BYTES = 500 * 1024 * 1024
@@ -230,7 +237,8 @@ def word_com_available() -> bool:
 
 
 def dependency_preflight(
-    engine: Path, output: Path, mode: str, source: Path, pdf: Path | None
+    engine: Path, output: Path, mode: str, source: Path, pdf: Path | None,
+    *, same_document: bool = False,
 ) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
 
@@ -247,6 +255,8 @@ def dependency_preflight(
     required_modules = {"docx", "lxml"}
     if mode in {"verify", "full"}:
         required_modules.update({"pdfplumber", "PIL"})
+    if same_document:
+        required_modules.update({"pymupdf", "pdfplumber"})
     for module in sorted(required_modules):
         add(
             f"python_module:{module}",
@@ -256,7 +266,8 @@ def dependency_preflight(
     add("source_docx", source.is_file(), str(source))
     if mode == "verify":
         add("input_pdf", bool(pdf and pdf.is_file()), str(pdf) if pdf else None)
-    for name in REQUIRED_ENGINE_SCRIPTS:
+    scripts = REQUIRED_ENGINE_SCRIPTS + (PAIRED_AUDIT_SCRIPTS if same_document else ())
+    for name in scripts:
         add(
             f"engine_script:{name}",
             (engine / "scripts" / name).is_file(),
@@ -571,6 +582,60 @@ def validate_visual_review(
     return result
 
 
+def same_document_evidence(
+    report: dict[str, Any], source: Path, current_pdf: Path, baseline_pdf: Path
+) -> dict[str, Any]:
+    """核对报告绑定的三份输入。只判断可提取的数值，不声称双端版式相同。"""
+    source_hash, current_hash, ref_hash = map(digest, (source, current_pdf, baseline_pdf))
+    result = dict(source_sha256=source_hash, pdf_sha256=current_hash,
+                  reference_sha256=ref_hash, scope="numeric_content_from_pdf_text",
+                  status="invalid_evidence", reasons=["missing_or_stale_evidence"])
+    origin = report.get("source", {})
+    flags = report.get("pagination_flags", {})
+    if not isinstance(origin, dict) or not isinstance(flags, dict):
+        return result
+    content = flags.get("numeric_content")
+    # 旧引擎、报告错配和不完整证据不得在数字缺位时被默认折算成零差异。
+    if (origin.get("sha256_before") != source_hash or origin.get("sha256_after") != source_hash
+            or origin.get("unchanged") is not True or flags.get("pdf_sha256") != current_hash
+            or flags.get("reference_sha256") != ref_hash or not isinstance(content, dict)):
+        return result
+    if (any(type(content.get(k)) is not int or content[k] < 0
+            for k in ("count", "current_count", "reference_count"))
+            or any(not isinstance(content.get(k), list)
+                   for k in ("changes", "reference_unreadable", "current_unreadable"))
+            or any(not isinstance(content.get(k), str) or len(content[k]) != 64
+                   or any(ch not in "0123456789abcdef" for ch in content[k])
+                   for k in ("reference_digest", "current_digest"))
+            or len(content["changes"]) != content["count"]
+            or (content["count"] == 0 and (content["current_count"] != content["reference_count"]
+                                         or content["current_digest"] != content["reference_digest"]))):
+        return result
+    reasons = []
+    if content["reference_unreadable"] or content["current_unreadable"]:
+        reasons.append("unreadable_pdf_text")
+    if not content["reference_count"] or not content["current_count"]:
+        reasons.append("no_numeric_tokens")
+    if current_hash == ref_hash:
+        reasons.append("identical_pdf_bytes")
+    status = "review_required" if reasons else "matched"
+    if content["count"]:
+        status = "different"
+        reasons.append("numeric_changes")
+    school = report.get("stats", {}).get("school42", {})
+    # 缺省的模板和字体证据留空。审计所在系统不能反推出该 PDF 来自哪个版本的 Word。
+    result.update(status=status, reasons=reasons, count=content["count"],
+                  template_applied=school.get("enabled") is True,
+                  template_sha256=school.get("sha256"),
+                  fonts=flags.get("render", {}).get("font_evidence"),
+                  reference_unreadable=content["reference_unreadable"],
+                  current_unreadable=content["current_unreadable"],
+                  reference_count=content["reference_count"], current_count=content["current_count"],
+                  first_change=content["changes"][0] if content["count"] else None,
+                  evidence="pagination_flags.numeric_content")
+    return result
+
+
 def evaluate_release_gate(
     audit_report: dict[str, Any] | None,
     *,
@@ -579,6 +644,7 @@ def evaluate_release_gate(
     visual_confirmation: dict[str, Any] | None = None,
     require_visual: bool = False,
     page_comparison: dict[str, Any] | None = None,
+    same_document: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     reasons: list[str] = []
     counts = severity_counts(audit_report or {})
@@ -594,6 +660,14 @@ def evaluate_release_gate(
         reasons.append("new_findings_require_review")
     if page_comparison and page_comparison.get("status") == "review_required":
         reasons.append("page_count_changed_beyond_tolerance")
+    if same_document is not None:
+        state = same_document.get("status")
+        if state == "different":
+            reasons.append("same_document_numeric_changes")
+        elif state == "review_required":
+            reasons.append("same_document_review_required")
+        elif state != "matched" or same_document.get("count") != 0 or not same_document.get("current_count"):
+            reasons.append("same_document_invalid_evidence")
     if require_visual:
         if visual_report is None:
             reasons.append("visual_qa_not_run")
@@ -618,6 +692,8 @@ def evaluate_release_gate(
         "blocker_findings_present" in reasons
         or "repair_or_finalize_regression" in reasons
         or "visual_blocking_defect" in reasons
+        or "same_document_numeric_changes" in reasons
+        or "same_document_invalid_evidence" in reasons
     ):
         status = "release_blocked"
     elif reasons:
@@ -693,6 +769,14 @@ def run_stage(
         "attempt": manifest.get("attempt", 1),
         "tries": [],
     }
+    # 换了文件或主动重渲染时保留已填写的复核表，旧表不能作为新 PDF 的审核结论。
+    if name == "visual-qa":
+        review = manifest_path.parent / "visual-qa" / "manual-review.json"
+        if review.is_file():
+            backup = manifest_path.parent / f"manual-review-preserved-{uuid.uuid4().hex}.json"
+            with backup.open("xb") as handle:
+                handle.write(review.read_bytes())
+            stage["preserved_manual_review"] = str(backup.resolve())
     manifest["stages"].append(stage)
     write_manifest(manifest_path, manifest)
     for try_index in range(retries + 1):
@@ -760,6 +844,8 @@ def parser_definition() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--pdf", type=Path)
     parser.add_argument("--baseline-pdf", type=Path)
+    parser.add_argument("--same-document", action="store_true",
+                        help="Compare numeric content of two PDF exports of the same DOCX")
     parser.add_argument("--page-count-tolerance", type=int, default=0)
     parser.add_argument("--engine-root", type=Path)
     parser.add_argument(
@@ -789,6 +875,24 @@ def validate_arguments(
         parser.error("online metadata requires --authorize-online-metadata")
     if args.mode == "verify" and args.pdf is None:
         parser.error("verify requires --pdf")
+    if args.same_document:
+        if args.mode == "repair":
+            parser.error("use audit or verify on the repaired file and its two PDF exports")
+        if not args.baseline_pdf or not args.baseline_pdf.is_file():
+            parser.error("--same-document requires an existing --baseline-pdf")
+        if args.mode in {"audit", "verify"}:
+            if not args.pdf or not args.pdf.is_file():
+                parser.error("--same-document requires an existing --pdf for audit or verify")
+        else:
+            # Word 模式只能比较本轮实际导出的 PDF，避免误用另一个版本的预览件。
+            if args.pdf:
+                parser.error("finalize/full compare the generated PDF, omit --pdf")
+            target = args.output_dir / f"{args.docx.resolve().stem}.finalized.pdf"
+            # Word 先写临时副本再替换成品，两个路径都不能与基准相同。
+            for path in (target, Path(str(target) + ".partial.pdf")):
+                if (path.resolve() == args.baseline_pdf.resolve()
+                        or (path.exists() and path.samefile(args.baseline_pdf))):
+                    parser.error("--baseline-pdf cannot be the Word output path")
     if args.word_timeout < 30:
         parser.error("--word-timeout must be at least 30 seconds")
     if args.word_retries < 0 or args.word_retries > 3:
@@ -826,6 +930,8 @@ def main() -> int:
             parser.error("resume source hash differs from manifest")
         if manifest.get("engine_fingerprint") != engine_fingerprint:
             parser.error("resume engine version differs from manifest")
+        if manifest.get("same_document_mode") and not args.same_document:
+            parser.error("resume requires --same-document to keep the requested content check")
         manifest["attempt"] = int(manifest.get("attempt", 1)) + 1
         manifest["resumed_at"] = now()
         manifest.pop("error", None)
@@ -861,6 +967,16 @@ def main() -> int:
             "stages": [],
             "artifacts": {},
         }
+    manifest["same_document_mode"] = args.same_document
+    manifest["inspection_host"] = {
+        "system": platform.system(),
+        "release": platform.release(),
+        "python": platform.python_version(),
+    }
+    # 恢复中断任务时不能展示上一轮的比较结论或放行状态。
+    for field in ("same_document_comparison", "page_count_comparison", "release_gate"):
+        manifest.pop(field, None)
+    manifest["execution_status"] = "running"
     output.mkdir(parents=True, exist_ok=True)
     write_manifest(manifest_path, manifest)
     rerun_stages = set(args.rerun_stage)
@@ -870,6 +986,7 @@ def main() -> int:
         args.mode,
         source,
         args.pdf.resolve() if args.pdf else None,
+        same_document=args.same_document,
     )
     manifest["preflight"] = preflight
     write_manifest(manifest_path, manifest)
@@ -897,29 +1014,28 @@ def main() -> int:
     visual_report: dict[str, Any] | None = None
     visual_confirmation: dict[str, Any] | None = None
     page_comparison: dict[str, Any] | None = None
+
+    def audit_stage(name: str, document: Path, pdf: Path | None = None) -> Path:
+        directory = output / name
+        command = [sys.executable, str(scripts / "audit_docx.py"), str(document),
+                   "--output-dir", str(directory), "--fail-on", "none"]
+        inputs = [document]
+        if args.same_document and pdf is not None:
+            base = args.baseline_pdf.resolve()
+            command.extend(["--pdf", str(pdf), "--reference-pdf", str(base)])
+            # 只让使用成对 PDF 的审计步骤失效。换基准时不应重新生成 Word 或覆盖人工记录。
+            inputs.extend([pdf, base, *(scripts / helper for helper in PAIRED_AUDIT_SCRIPTS)])
+            template = os.environ.get("CDUT_TEMPLATE")
+            inputs.append(Path(template).expanduser() if template
+                          else engine / "assets" / "cdut-professional-master-20230905.docx")
+        run_stage(manifest, manifest_path, name, command, [directory],
+                  inputs=inputs, engine_fingerprint=engine_fingerprint, resume=args.resume,
+                  rerun_stages=rerun_stages)
+        return latest_audit_json(directory)
+
     try:
-        if args.mode in {"audit", "repair", "full"}:
-            audit_dir = output / "audit-source"
-            run_stage(
-                manifest,
-                manifest_path,
-                "audit-source",
-                [
-                    sys.executable,
-                    str(scripts / "audit_docx.py"),
-                    str(source),
-                    "--output-dir",
-                    str(audit_dir),
-                    "--fail-on",
-                    "none",
-                ],
-                [audit_dir],
-                inputs=[source],
-                engine_fingerprint=engine_fingerprint,
-                resume=args.resume,
-                rerun_stages=rerun_stages,
-            )
-            source_audit = latest_audit_json(audit_dir)
+        if args.mode in {"audit", "repair", "full"} or (args.mode == "verify" and args.same_document):
+            source_audit = audit_stage("audit-source", source, args.pdf.resolve() if args.pdf else None)
             latest_audit = source_audit
             manifest["artifacts"]["source_audit_json"] = str(
                 source_audit.resolve()
@@ -980,27 +1096,7 @@ def main() -> int:
             working_docx = repaired
             manifest["artifacts"]["repaired_docx"] = str(repaired.resolve())
             manifest["artifacts"]["repair_log"] = str(repair_log.resolve())
-            repaired_audit_dir = output / "audit-repaired"
-            run_stage(
-                manifest,
-                manifest_path,
-                "audit-repaired",
-                [
-                    sys.executable,
-                    str(scripts / "audit_docx.py"),
-                    str(repaired),
-                    "--output-dir",
-                    str(repaired_audit_dir),
-                    "--fail-on",
-                    "none",
-                ],
-                [repaired_audit_dir],
-                inputs=[repaired],
-                engine_fingerprint=engine_fingerprint,
-                resume=args.resume,
-                rerun_stages=rerun_stages,
-            )
-            repaired_audit = latest_audit_json(repaired_audit_dir)
+            repaired_audit = audit_stage("audit-repaired", repaired)
             latest_audit = repaired_audit
             manifest["artifacts"]["repaired_audit_json"] = str(
                 repaired_audit.resolve()
@@ -1063,30 +1159,13 @@ def main() -> int:
             manifest["artifacts"]["finalized_docx"] = str(finalized.resolve())
             manifest["artifacts"]["pdf"] = str(produced_pdf.resolve())
             manifest["artifacts"]["word_status"] = str(word_status.resolve())
-            final_audit_dir = output / "audit-finalized"
-            run_stage(
-                manifest,
-                manifest_path,
-                "audit-finalized",
-                [
-                    sys.executable,
-                    str(scripts / "audit_docx.py"),
-                    str(finalized),
-                    "--output-dir",
-                    str(final_audit_dir),
-                    "--fail-on",
-                    "none",
-                ],
-                [final_audit_dir],
-                inputs=[finalized],
-                engine_fingerprint=engine_fingerprint,
-                resume=args.resume,
-                rerun_stages=rerun_stages,
-            )
-            final_audit = latest_audit_json(final_audit_dir)
+            final_audit = audit_stage("audit-finalized", finalized, produced_pdf)
             latest_audit = final_audit
             manifest["artifacts"]["finalized_audit_json"] = str(
                 final_audit.resolve()
+            )
+            manifest["artifacts"]["finalized_audit_markdown"] = str(
+                final_audit.with_suffix(".md").resolve()
             )
             comparison_base = (
                 latest_audit_json(output / "audit-repaired")
@@ -1125,7 +1204,8 @@ def main() -> int:
                     "--output-dir",
                     str(qa_dir),
                 ],
-                [qa_dir, qa_json],
+                # 人工填写的复核单独立于自动渲染结果，编辑这份表不能触发整批重绘。
+                [qa_json, qa_dir / "visual-qa.md", qa_dir / "pages", qa_dir / "contact-sheets"],
                 inputs=[pdf],
                 engine_fingerprint=engine_fingerprint,
                 resume=args.resume,
@@ -1149,6 +1229,15 @@ def main() -> int:
                 manifest["page_count_comparison"] = page_comparison
 
         latest_report = load_json(latest_audit) if latest_audit else None
+        if args.same_document:
+            checked = produced_pdf if produced_pdf is not None else args.pdf.resolve()
+            document = finalized if produced_pdf is not None else source
+            manifest["same_document_comparison"] = same_document_evidence(
+                latest_report or {}, document, checked, args.baseline_pdf.resolve())
+            if page_comparison is None:
+                page_comparison = compare_page_counts(args.baseline_pdf.resolve(), checked,
+                                                      args.page_count_tolerance)
+                manifest["page_count_comparison"] = page_comparison
         release_gate = evaluate_release_gate(
             latest_report,
             audit_diff=latest_diff,
@@ -1156,6 +1245,7 @@ def main() -> int:
             visual_confirmation=visual_confirmation,
             require_visual=True,
             page_comparison=page_comparison,
+            same_document=manifest.get("same_document_comparison"),
         )
         manifest["release_gate"] = release_gate
         manifest["execution_status"] = "completed"

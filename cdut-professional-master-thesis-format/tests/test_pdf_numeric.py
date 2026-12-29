@@ -52,6 +52,8 @@ def test_pdf_audit_content_evidence(tmp_path, variant, count):
     markdown = (tmp_path / 'source_audit.md').read_text(encoding='utf8')
     delta = report['pagination_flags']['numeric_content']
     assert delta['count'] == count and '同稿数值与符号' in markdown
+    assert '只读取 DOCX' not in markdown and 'PDF 文本与页面证据' in markdown
+    assert '转曲文字' in markdown and '改变字符基线' in markdown
     rows = [r for r in report['findings'] if r['code'] == 'INTEGRITY-PDF-NUMERIC']
     assert len(rows) == int(bool(count))
     if count:

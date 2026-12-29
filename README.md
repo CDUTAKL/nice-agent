@@ -77,6 +77,20 @@ python cdut-thesis-audit-agent/scripts/orchestrate.py audit THESIS.docx `
   --engine-root cdut-professional-master-thesis-format
 ```
 
+### 同一稿件的双端导出核对
+
+比较不同修订稿时，单独传入 `--baseline-pdf` 仍只核对页数。确认两份 PDF 来自同一内容版本后，再显式启用 `--same-document`。以下示例在仓库根目录执行，`THESIS.docx` 是待查文档，`MAC.pdf` 和 `WINDOWS.pdf` 是两端实际导出件。
+
+```powershell
+python cdut-thesis-audit-agent/scripts/orchestrate.py verify THESIS.docx `
+  --same-document --baseline-pdf MAC.pdf --pdf WINDOWS.pdf `
+  --output-dir audit-paired --engine-root cdut-professional-master-thesis-format
+```
+
+只做结构和双端数值检查时可改用 `audit`。`finalize` 和 `full` 在取得相应授权后以新导出的 PDF 为准，只需传 `--same-document --baseline-pdf MAC.pdf`。使用 `--resume` 时应带回原核对参数。基准或当前 PDF 替换后重新审计，原有逐页签核只对对应文件有效。
+
+查看 `run-manifest.json` 中的 `same_document_comparison` 和 `release_gate`。数值不符或证据与输入不匹配时暂停交付。无正文文本层、没有可核对数值或两侧实际使用相同 PDF 字节时保留人工复核。即使 `matched`，结论也只覆盖可提取的数值与符号。扫描页、转曲字、普通字符基线变化和版式仍须核对实际页面。检查机的系统记录不代表导出端的 Word 版本。
+
 修复、Word 自动化和在线元数据核验分别需要显式授权参数。程序始终对副本操作，不应覆盖论文源文件。
 
 ## 当前边界
