@@ -1286,6 +1286,10 @@ def markdown_report(report: dict[str, Any]) -> str:
                       f"物理页数 {len(current['records'])}，全白页 {current['blank']}，已定位图表与公式编号 {len(current['objects'])} 个。"]
         if 'pdf_compare' in report['pagination_flags']:
             lines.append('与基准比较的结果见 JSON 中的 pdf_compare。页脚无法唯一定位时须人工复核。')
+        if 'numeric_content' in report['pagination_flags']:
+            from numeric_content import describe
+            lines.extend(['', '### 同稿数值与符号', ''])
+            lines.extend('- ' + text for text in describe(report['pagination_flags']['numeric_content']))
         lines.extend(['','## 结论',''])
     lines[-2:] = evidence.object_summary(report) + lines[-2:]
     if report["stats"].get("reference_document"):
@@ -1468,7 +1472,7 @@ def parse_args() -> argparse.Namespace:
                         help="Project rule: fail on non-heading pagination marks or unresolved table styles")
     parser.add_argument('--template', type=Path, help='已核验的本地 2023-09-05 学校模板，启用 42 项专项')
     parser.add_argument('--pdf', type=Path, help='当前 Word 或 WPS 导出文件')
-    parser.add_argument('--reference-pdf', type=Path, help='可选的同稿基准 PDF')
+    parser.add_argument('--reference-pdf', type=Path, help='可选的同稿基准 PDF，核对分页、数值与符号')
     args = parser.parse_args()
     if args.reference_pdf and not args.pdf:
         parser.error('--reference-pdf 需要同时提供 --pdf')
@@ -1525,7 +1529,8 @@ def main() -> int:
                     'pagination_flags.typography','核对实际显示与模板',str(source_review(typography)),'manual')
     if args.pdf:
         from printed_pages import scan_pdf, compare_pdf
-        rendered = scan_pdf(args.pdf)
+        numeric_pages = [] if args.reference_pdf else None
+        rendered = scan_pdf(args.pdf, numeric_pages=numeric_pages)
         flags['pdf'] = rendered
         flags['pdf_sha256'] = sha256(args.pdf)
         def finding(key, observed, level='advisory'):
@@ -1566,7 +1571,21 @@ def main() -> int:
             finding('BLANK', rendered['blank'], 'blocker')
         if args.reference_pdf:
             flags['reference_sha256'] = sha256(args.reference_pdf)
-            baseline=scan_pdf(args.reference_pdf)
+            import numeric_content
+            reference_pages = []
+            baseline = scan_pdf(args.reference_pdf, numeric_pages=reference_pages)
+            content = flags['numeric_content'] = numeric_content.compare(
+                numeric_content.extract(reference_pages, baseline['records']),
+                numeric_content.extract(numeric_pages, rendered['records']))
+            if content['count']:
+                auditor.add('INTEGRITY-PDF-NUMERIC', 'blocker', '同稿内容核对',
+                            '两份 PDF 的正文数值或符号不一致。逐页核对文字映射、表格与公式，禁止自动改写。',
+                            'pagination_flags.numeric_content.changes', 0, content['count'], 'manual')
+            if content['reference_unreadable'] or content['current_unreadable']:
+                auditor.add('PDF-NUMERIC-REVIEW', 'advisory', '同稿内容核对',
+                            '部分正文文本层缺失或含替代字符，需对照实际导出页。',
+                            'pagination_flags.numeric_content', '可提取正文',
+                            [content['reference_unreadable'], content['current_unreadable']], 'manual')
             delta = compare_pdf(baseline,rendered)
             reference=scan_render(args.reference_pdf,baseline,typography)
             flags['render_delta']=compare_render(reference,probe)

@@ -1,6 +1,7 @@
 """对照 Word 实测与 PDF 页面，给出复核线索和候选副本拒绝原因。"""
 import re
 import fitz
+from numeric_content import describe
 
 
 def page_stats(path):
@@ -54,6 +55,8 @@ def reject(old, new, before, after):
         reasons.append('字体集合变化')
     if old['text_digest'] != new['text_digest']:
         reasons.append('正文文本变化，需核对域和换行')
+    if old.get('numeric_content', {}).get('current_digest') != new.get('numeric_content', {}).get('current_digest'):
+        reasons.append('试排前后正文数值或符号变化')
     if set(map(tuple,new['missing']))-set(map(tuple,old['missing'])):
         reasons.append('新增定位缺失')
     a,b = [{tuple(row[2:4]):abs(row[1]-row[0]) for row in x['moved']} for x in (old,new)]
@@ -88,11 +91,13 @@ def summary(info, live):
                   '页底表题及所在物理页 '+str(delta['low_tables'])]
         if delta['blank']:
             lines.append('先核对分节、重新编号和奇偶页眉。全白页存在时暂停自动压缩段距。')
+    if 'numeric_content' in info:
+        lines.extend(describe(info['numeric_content']))
     if 'release' in info:
         gate=info['release']
         lines.insert(0,'跨平台分页检查　'+gate['status'])
         lines += gate['failures'] + gate['review']
-        lines.append('逐页文本有差异的物理页 '+str(info['page_text_diff']))
+        lines.append('按宽松匹配规则检出的逐页差异（数值与符号另列） '+str(info['page_text_diff']))
         lines.append('DOCX SHA-256 '+info['docx_sha256'])
     return '\n'.join(lines)
 
@@ -101,6 +106,14 @@ def release_check(info,live,markers,expected=None):
     """独立记录 Word、两份 PDF 与项目目标，防止只比较两个相同的错误页数。"""
     target = expected if expected is not None else info['target']
     failures, review = [], []
+    content = info.get('numeric_content')
+    if not content:
+        review.append('缺少同稿数值核对记录，需重新比较两份 PDF')
+    else:
+        if content['count']:
+            failures.append(f"正文数值或符号存在 {content['count']} 处差异，先对照原页与导出页核实文本层及公式")
+        if content['reference_unreadable'] or content['current_unreadable']:
+            review.append('部分正文文本层不可完整提取，需逐页核对数字和符号')
     paper=info.get('paper',{})
     if paper.get('blank') or paper.get('baseline_blank'):
         failures.append('存在全白物理页，请核实分节及页码重启')

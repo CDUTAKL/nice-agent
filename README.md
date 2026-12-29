@@ -11,9 +11,11 @@
 
 - `mac-windows-thesis-layout` 提供跨平台分页检查。
 
-## 格式技能 v0.6.0
+## 格式技能 v0.7.0 候选版
 
-[本版核验说明](cdut-professional-master-thesis-format/references/verification.md) · [下载公开工具包](https://github.com/CDUTAKL/nice-agent/releases/tag/v0.6.0)
+[本版核验说明](cdut-professional-master-thesis-format/references/verification.md) · [上一版公开工具包 v0.6.0](https://github.com/CDUTAKL/nice-agent/releases/tag/v0.6.0)
+
+分页定位与同稿数值核对分别执行。跨平台工具用 `--strict`，格式审计用 `--pdf 当前.pdf --reference-pdf 基准.pdf --fail-on blocker`。两端数字、正负号、小数点、比较符、百分号或常用单位不一致时，报告给出两边的物理页和提取行。数据存在疑点时先核对实页，暂停自动试排。
 
 独立式按本体和编号分别检查。分表按主表号归组，逐列检查表线，合并相邻行对同一条边界的重复声明。传入同稿 PDF 后可复核宽间隙、跨页、表头换行、合并格偏移及表后间距。只提供 DOCX 时保留实页待核状态。
 
@@ -27,7 +29,7 @@
 - 真实 Zotero/EndNote 文献元数据；
 - 成都理工大学论文模板 DOCX。
 
-格式技能 0.6.0 支持 [双模板回归与 42 项检查](cdut-professional-master-thesis-format/references/verification.md)。公开包不含模板、批注库或真实稿件。可以设置 `CDUT_TEMPLATE` 或使用 `--template` 选择本地已授权原件，也可将其放在以下位置。
+格式技能 0.7.0 支持 [双模板回归与 42 项检查](cdut-professional-master-thesis-format/references/verification.md)。公开包不含模板、批注库或真实稿件。可以设置 `CDUT_TEMPLATE` 或使用 `--template` 选择本地已授权原件，也可将其放在以下位置。
 
 ```text
 cdut-professional-master-thesis-format/assets/cdut-professional-master-20230905.docx

@@ -4,6 +4,7 @@ from pathlib import Path
 from collections import Counter
 from lxml import etree as ET
 import fitz, hashlib
+import numeric_content
 from printed_pages import scan_pdf, compare_pdf
 from typography import inspect_source, source_summary
 from render_probe import detail_report, scan_render, compare_render, font_evidence, render_summary
@@ -163,7 +164,7 @@ def main():
     ap.add_argument('--word-pdf',type=Path)
     ap.add_argument('--body-start',type=int,default=10,help='First physical body page (1-based)')
     ap.add_argument('--expected-pages',type=int,help='Required physical page count, independent of baseline')
-    ap.add_argument('--strict',action='store_true',help='Exit 2 for failure or 3 for unresolved review')
+    ap.add_argument('--strict',action='store_true',help='Exit 2 on failure including numeric differences, or 3 for unresolved review')
     ap.add_argument('--repair',action='store_true')
     ap.add_argument('--out',required=True,type=Path)
     args=ap.parse_args()
@@ -182,7 +183,9 @@ def main():
     base=read_pdf(args.baseline)
     ref=locate(base[0],keys)
     baseline_gaps=page_stats(args.baseline)
-    base_scan=scan_pdf(args.baseline)
+    reference_pages = []
+    base_scan = scan_pdf(args.baseline, numeric_pages=reference_pages)
+    reference_numbers = numeric_content.extract(reference_pages, base_scan['records'])
     def sha(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
     source_hash,baseline_hash=sha(src),sha(args.baseline)
@@ -191,7 +194,10 @@ def main():
     def inspect(pdf, document):
         current=read_pdf(pdf)
         data=compare(base,current,keys,ref)
-        current_scan=scan_pdf(pdf)
+        current_pages = []
+        current_scan = scan_pdf(pdf, numeric_pages=current_pages)
+        numbers = numeric_content.extract(current_pages, current_scan['records'])
+        data['numeric_content'] = numeric_content.compare(reference_numbers, numbers)
         data['paper']=compare_pdf(base_scan,current_scan)
         data['reference_map']=base_scan['records']
         data['current_map']=current_scan['records']
@@ -237,16 +243,24 @@ def main():
     (out/'review.txt').write_text(summary(old,live),encoding='utf-8-sig')
     print('Reference, Word, matched, moved, first [Mac page, Word page, paragraph, offset, text]:',
           old['target'],old['pages'],old['matched'],len(old['moved']),old['moved'][:1])
+    # 文字锚点无变化时仍保留首处数值差异的图证。新增或删除不伪造另一侧位置。
+    previews = set()
     if old['moved'] or old['page_text_diff']:
         if old['moved']:
             page,actual,*_=old['moved'][0]
         else:
             first=old['page_text_diff'][0]
             page,actual=min(first,old['target']),min(first,old['pages'])
-        for path,num,label in [(args.baseline,page,'mac'),(win,actual,'word')]:
-            with fitz.open(path) as d:
-                for j in range(max(0,num-2),min(len(d),num+1)):
-                    d[j].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(str(out/f'{label}-{j+1}.png'))
+        previews.update([(args.baseline,page,'mac'), (win,actual,'word')])
+    if old['numeric_content']['count']:
+        first_change = old['numeric_content']['changes'][0]
+        for side, path, label in [('reference', args.baseline, 'mac'), ('current', win, 'word')]:
+            if first_change[side]:
+                previews.add((path, first_change[side]['physical'], label))
+    for path, num, label in previews:
+        with fitz.open(path) as d:
+            for j in range(max(0,num-2),min(len(d),num+1)):
+                d[j].get_pixmap(matrix=fitz.Matrix(1.5,1.5)).save(str(out/f'{label}-{j+1}.png'))
     if not args.repair:
         return finish(old)
     changes={}
@@ -255,7 +269,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         doc=Path(tmp)/'trial.docx'
         pdf=doc.with_suffix('.pdf')
-        while (not old["paper"]["blank"] and not old["paper"]["baseline_blank"] and
+        # 先查明内容差异，再试排。不能用改变字距来掩盖基准与导出件的数值不符。
+        while (not old['numeric_content']['count'] and not old["paper"]["blank"] and not old["paper"]["baseline_blank"] and
                args.expected_pages in (None,old['target']) and live['physical_pages']==old['pages'] and old['target']<=old['pages']<=old['target']+1 and old['moved'] and attempts<24 and
                not old['size_changes'] and old['matched']>=0.9*max(len(ref),100)):
             page,actual,index,*_=old['moved'][0]
