@@ -1,9 +1,18 @@
 ---
 name: mac-windows-thesis-layout
+metadata:
+  version: "0.7.0"
 description: 比对 Mac WPS 基准 PDF 和 Windows 桌面 Microsoft Word 的论文分页，定位 96 页变 97 页、字体替换、换行及图表漂移，生成可撤销的局部修订副本。在用户要求跨平台论文排版、分页核验或格式修订时使用。
 ---
 
 # Mac 与 Windows 学位论文分页复核
+
+## 同稿数值核对
+
+同版 PDF 比较时，同时看 `before.json` 的 `moved`、`page_text_diff` 和 `numeric_content`。锚点用于定位重排，独立的数值检查保留正负号、小数点、比较符、百分号和常用单位的大小写。按整篇的提取顺序比对，因此完整词元换行或移页不会造成数值变化。首处差异的对照图在输出目录，完整差异见 `numeric_content.changes`。其中 `reference` 与 `current` 各自给出物理页、提取行、可识别的印刷页及规范化值。数字和单位跨行时另列结束页与行号。缺失的一侧为 `null`。
+
+有差异时 `--strict` 返回 2，先查两份实页、公式字体映射、表格读取顺序和目录刷新情况，再决定是否重导。工具暂停自动试排，候选也不能引入新的数值变化。独立 Unicode 上下标会保留原字形，`H₁` 与 `H_1` 可对齐，`H₁` 与 `H¹` 会分别报告。无正文文本层、缺字或普通字符仅靠基线偏移形成上下标时须人工检查。图中数字、扫描页、裁掉的页眉页脚及复杂公式不能据此签核。离线对照即使数值全同也不能替代 Windows Word 实机验收。
+
 快捷入口：解压到可写目录，将送审稿副本命名为 thesis.docx，将同版 Mac PDF 命名为 mac.pdf，放在 Windows.cmd 旁。双击该脚本，先看检查报告，确认修订时选 Y。需 Python 3.12 和 Microsoft Word。
 
 使用同一版 DOCX 与 Mac 最终 PDF。文件须来自可信来源。Windows 使用桌面 Word，不用第三方渲染器代替。先关闭原稿，检查 A4、默认打印机、Word 兼容模式和字体替换。使用 Python 3.11/3.12，先在本技能目录运行以下命令。输出目录每次换新名称。

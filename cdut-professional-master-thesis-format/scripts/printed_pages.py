@@ -4,7 +4,7 @@ from collections import defaultdict
 import pymupdf as fitz
 
 
-def scan_pdf(path):
+def scan_pdf(path, *, numeric_pages=None):
     # 物理页从 1 起算。印刷页码直接读页脚，不按固定页差推断。
     blank, records, toc, head = [], [], {}, {}
     objects = defaultdict(list)
@@ -25,6 +25,11 @@ def scan_pdf(path):
             label = labels[0] if len(labels)==1 else None
             header = ''.join(re.sub(r'\s+','',s) for (x,y,u,v),s in lines if (y+v)/2<60)
             records.append(dict(physical=num, printed=label, header=header))
+            if numeric_pages is not None:
+                # 在既有逐页扫描中复用文本层。此临时列表只供数值核查，不在 JSON 留存正文。
+                body = [s for (x, y, u, v), s in lines if 63 <= (y + v) / 2 <= height - 58
+                        and not (s == label and (y + v) / 2 > height - 65 and abs((x + u) / 2 - width / 2) < width * .15)]
+                numeric_pages.append('\n'.join(body))
             if label and label.isdecimal():
                 head.setdefault(label,header)
             for (x,y,u,v),s in lines:

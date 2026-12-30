@@ -11,9 +11,11 @@
 
 - `mac-windows-thesis-layout` 提供跨平台分页检查。
 
-## 格式技能 v0.6.0
+## 格式技能 v0.7.0
 
-[本版核验说明](cdut-professional-master-thesis-format/references/verification.md) · [下载公开工具包](https://github.com/CDUTAKL/nice-agent/releases/tag/v0.6.0)
+[本版核验说明](cdut-professional-master-thesis-format/references/verification.md) · [下载 v0.7.0 公开工具包](https://github.com/CDUTAKL/nice-agent/releases/download/v0.7.0/cdut-format-public-v0.7.0.zip) · [使用指南与校验值](https://github.com/CDUTAKL/nice-agent/releases/tag/v0.7.0)
+
+分页定位与同稿数值核对分别执行。跨平台工具用 `--strict`，格式审计用 `--pdf 当前.pdf --reference-pdf 基准.pdf --fail-on blocker`。两端数字、正负号、小数点、比较符、百分号或常用单位不一致时，报告给出两边的物理页和提取行。数据存在疑点时先核对实页，暂停自动试排。
 
 独立式按本体和编号分别检查。分表按主表号归组，逐列检查表线，合并相邻行对同一条边界的重复声明。传入同稿 PDF 后可复核宽间隙、跨页、表头换行、合并格偏移及表后间距。只提供 DOCX 时保留实页待核状态。
 
@@ -27,7 +29,7 @@
 - 真实 Zotero/EndNote 文献元数据；
 - 成都理工大学论文模板 DOCX。
 
-格式技能 0.6.0 支持 [双模板回归与 42 项检查](cdut-professional-master-thesis-format/references/verification.md)。公开包不含模板、批注库或真实稿件。可以设置 `CDUT_TEMPLATE` 或使用 `--template` 选择本地已授权原件，也可将其放在以下位置。
+格式技能 0.7.0 支持 [双模板回归与 42 项检查](cdut-professional-master-thesis-format/references/verification.md)。公开包不含模板、批注库或真实稿件。可以设置 `CDUT_TEMPLATE` 或使用 `--template` 选择本地已授权原件，也可将其放在以下位置。
 
 ```text
 cdut-professional-master-thesis-format/assets/cdut-professional-master-20230905.docx
@@ -74,6 +76,20 @@ python cdut-thesis-audit-agent/scripts/orchestrate.py audit THESIS.docx `
   --output-dir audit-output `
   --engine-root cdut-professional-master-thesis-format
 ```
+
+### 同一稿件的双端导出核对
+
+比较不同修订稿时，单独传入 `--baseline-pdf` 仍只核对页数。确认两份 PDF 来自同一内容版本后，再显式启用 `--same-document`。以下示例在仓库根目录执行，`THESIS.docx` 是待查文档，`MAC.pdf` 和 `WINDOWS.pdf` 是两端实际导出件。
+
+```powershell
+python cdut-thesis-audit-agent/scripts/orchestrate.py verify THESIS.docx `
+  --same-document --baseline-pdf MAC.pdf --pdf WINDOWS.pdf `
+  --output-dir audit-paired --engine-root cdut-professional-master-thesis-format
+```
+
+只做结构和双端数值检查时可改用 `audit`。`finalize` 和 `full` 在取得相应授权后以新导出的 PDF 为准，只需传 `--same-document --baseline-pdf MAC.pdf`。使用 `--resume` 时应带回原核对参数。基准或当前 PDF 替换后重新审计，原有逐页签核只对对应文件有效。
+
+查看 `run-manifest.json` 中的 `same_document_comparison` 和 `release_gate`。数值不符或证据与输入不匹配时暂停交付。无正文文本层、没有可核对数值或两侧实际使用相同 PDF 字节时保留人工复核。即使 `matched`，结论也只覆盖可提取的数值与符号。扫描页、转曲字、普通字符基线变化和版式仍须核对实际页面。检查机的系统记录不代表导出端的 Word 版本。
 
 修复、Word 自动化和在线元数据核验分别需要显式授权参数。程序始终对副本操作，不应覆盖论文源文件。
 

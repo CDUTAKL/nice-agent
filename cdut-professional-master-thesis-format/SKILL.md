@@ -1,11 +1,15 @@
 ---
 name: cdut-professional-master-thesis-format
+metadata:
+  version: "0.7.0"
 description: Audit, compare, repair, or verify Chengdu University of Technology professional master's thesis DOCX files against the 2023-09-05 school template. Use for CDUT thesis formatting and citation checks involving the cover, declarations, abstracts, TOC, headings, body text, sections, headers, page numbering, figures, tables, equations, footnotes, in-text citations, GB/T 7714-2015 references, appendices, or submission-ready DOCX/PDF output.
 ---
 
 # CDUT Professional Master Thesis Format
 
-## 0.6.0 核对流程
+## 0.7.0 核对流程
+
+需要对比同一稿件的双端导出件时，把当前 PDF 交给 `--pdf`，另一份交给 `--reference-pdf`，查看 Markdown 的“同稿数值与符号”和 JSON 的 `pagination_flags.numeric_content.changes`。正文数值、符号或常用单位有差异时，按文件完整性问题暂停送审，先检查两边实页。禁止根据提取文本自动修改论文数字。没有同稿基准 PDF 时不作一致性结论。
 
 核对公式和表格时先读取 [十项检查与复核边界](references/verification.md)。提供同稿 PDF 时使用 `--pdf`，分别核对结构与墨迹。分开记录公式本体、编号、主表号及分表。保留待复核项，不按经验阈值自动调整格式。
 
