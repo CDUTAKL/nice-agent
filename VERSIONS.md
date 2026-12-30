@@ -1,6 +1,6 @@
 # 论文工具统一版本清单
 
-学校格式与跨端排版使用 0.7.0 候选版。当前核验步骤、可选依赖和真实模板使用边界见[核验说明](cdut-professional-master-thesis-format/references/verification.md)。
+学校格式与跨端排版已发布 [v0.7.0](https://github.com/CDUTAKL/nice-agent/releases/tag/v0.7.0)。当前核验步骤、可选依赖和真实模板使用边界见[核验说明](cdut-professional-master-thesis-format/references/verification.md)。
 
 ## 历史快照
 

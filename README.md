@@ -11,9 +11,9 @@
 
 - `mac-windows-thesis-layout` 提供跨平台分页检查。
 
-## 格式技能 v0.7.0 候选版
+## 格式技能 v0.7.0
 
-[本版核验说明](cdut-professional-master-thesis-format/references/verification.md) · [上一版公开工具包 v0.6.0](https://github.com/CDUTAKL/nice-agent/releases/tag/v0.6.0)
+[本版核验说明](cdut-professional-master-thesis-format/references/verification.md) · [下载 v0.7.0 公开工具包](https://github.com/CDUTAKL/nice-agent/releases/download/v0.7.0/cdut-format-public-v0.7.0.zip) · [使用指南与校验值](https://github.com/CDUTAKL/nice-agent/releases/tag/v0.7.0)
 
 分页定位与同稿数值核对分别执行。跨平台工具用 `--strict`，格式审计用 `--pdf 当前.pdf --reference-pdf 基准.pdf --fail-on blocker`。两端数字、正负号、小数点、比较符、百分号或常用单位不一致时，报告给出两边的物理页和提取行。数据存在疑点时先核对实页，暂停自动试排。
 
